@@ -513,14 +513,13 @@ function convertAnnotationToIIIF(
   if (targetId) target.id = targetId;
 
   // body は v3 の TextualBody に正規化。
-  // 本文（Markdown 由来の HTML）が空のときはアノテーションラベルをフォールバック表示にする。
-  const bodyValue = descriptionHtml && descriptionHtml.trim().length > 0
-    ? descriptionHtml
-    : (doc.data.body.label ?? '');
+  // 本文（Markdown 由来の HTML）が空のときは label へフォールバックせず空文字のまま出力する。
+  // label は別プロパティとして保持されるため、value に複製すると
+  // 「本文が未入力である」ことと「本文が label と同一である」ことが区別できなくなる。
   const mainBody: IIIFTextualBody = {
     type: 'TextualBody',
     format: 'text/html',
-    value: bodyValue,
+    value: descriptionHtml ?? '',
     label: doc.data.body.label,
   };
 

@@ -71,3 +71,6 @@ logs/
 
 # OS
 Thumbs.db
+
+# 一時診断スクリプト（使い捨ての調査用・コミット対象外）
+scripts/tmp-*.ts
