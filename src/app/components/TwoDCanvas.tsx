@@ -26,6 +26,85 @@ export interface CanvasChoice {
   serviceId: string;
 }
 
+/**
+ * How the current canvas's images are shown.
+ * `single` paints one choice (the behaviour before compare existed); the others
+ * paint a second choice (B) over the first (A) and cut or fade it.
+ */
+export type CompareMode = 'single' | 'swipe' | 'spyglass' | 'overlay';
+
+/** Which way the swipe line runs. */
+export type SwipeDirection = 'horizontal' | 'vertical';
+
+/** Radius of the spyglass window, in CSS pixels. */
+const LENS_RADIUS = 140;
+
+/** Hides B completely — used in spyglass mode while the pointer is away. */
+const CLIP_HIDDEN = 'inset(0 0 0 100%)';
+
+/**
+ * The clip-path that leaves B visible: on one side of the swipe line, or inside
+ * the spyglass window. Overlay fades B instead of cutting it, so it has none.
+ */
+const compareClipOf = (
+  mode: CompareMode,
+  split: number,
+  lens: { x: number; y: number } | null,
+  direction: SwipeDirection,
+): string => {
+  if (mode === 'swipe') {
+    return direction === 'vertical' ? `inset(${split}% 0 0 0)` : `inset(0 0 0 ${split}%)`;
+  }
+  if (mode === 'spyglass') {
+    return lens ? `circle(${LENS_RADIUS}px at ${lens.x}px ${lens.y}px)` : CLIP_HIDDEN;
+  }
+  return 'none';
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const pickLabel = (label: any): string => {
+  if (!label) return '';
+  if (typeof label === 'string') return label;
+  // v3: LanguageMap
+  if (typeof label === 'object') {
+    const preferred = label.ja || label.en || label.none || label['@none'];
+    if (Array.isArray(preferred) && preferred.length) return String(preferred[0]);
+    const firstKey = Object.keys(label)[0];
+    const first = firstKey ? label[firstKey] : null;
+    if (Array.isArray(first) && first.length) return String(first[0]);
+  }
+  return '';
+};
+
+/** Image API service id of an image body, falling back to the body's own id. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const serviceIdOf = (body: any): string | undefined => {
+  if (!body) return undefined;
+  const svc = Array.isArray(body.service) ? body.service[0] : body.service;
+  return svc?.id || svc?.['@id'] || body.id || body['@id'];
+};
+
+/**
+ * Selectable image bodies of a canvas. A `Choice` body yields one entry per
+ * alternative (recipe 0033); any other image body yields a single entry.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const extractChoices = (canvas: any): CanvasChoice[] => {
+  const body = canvas?.items?.[0]?.items?.[0]?.body;
+  if (!body) return [];
+  if (body.type === 'Choice' && Array.isArray(body.items)) {
+    return body.items
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((alt: any, i: number) => {
+        const serviceId = serviceIdOf(alt);
+        return serviceId ? { label: pickLabel(alt.label) || `Image ${i + 1}`, serviceId } : null;
+      })
+      .filter((c: CanvasChoice | null): c is CanvasChoice => c !== null);
+  }
+  const serviceId = serviceIdOf(body);
+  return serviceId ? [{ label: pickLabel(body.label) || '', serviceId }] : [];
+};
+
 export interface CanvasInfo {
   id: string;
   label: string;
@@ -44,8 +123,21 @@ interface TwoDCanvasProps {
   annotationsVisible: boolean;
   focusAnnotationId?: string | null;
   currentCanvasIndex?: number;
-  /** Index into the current canvas's `choices` (Choice bodies only). */
+  /** Index into the current canvas's `choices` (Choice bodies only). The A side. */
   currentChoiceIndex?: number;
+  /** How A and B are shown together. `single` paints A alone. */
+  compareMode?: CompareMode;
+  /** Index into `choices` for the B (reference) side. Ignored when `single`. */
+  compareChoiceIndex?: number;
+  /** Swipe divider, 0–100 (% from the left, or from the top when vertical). */
+  compareSplit?: number;
+  compareDirection?: SwipeDirection;
+  /** B's opacity 0–100, `overlay` only. */
+  compareOpacity?: number;
+  /** Spyglass magnification of B (1 = the same scale as A). */
+  compareZoom?: number;
+  /** Fired when the swipe divider is dropped, so the page can own `split`. */
+  onCompareSplitChange?: (split: number) => void;
   onRectAnnotation?: (x: number, y: number, width: number, height: number, canvasId: string) => void;
   onPolygonAnnotation?: (points: { x: number; y: number }[], canvasId: string) => void;
   onAnnotationClick?: (id: string) => void;
@@ -61,6 +153,13 @@ export default function TwoDCanvas({
   focusAnnotationId,
   currentCanvasIndex = 0,
   currentChoiceIndex = 0,
+  compareMode = 'single',
+  compareChoiceIndex = 1,
+  compareSplit = 50,
+  compareDirection = 'horizontal',
+  compareOpacity = 50,
+  compareZoom = 2,
+  onCompareSplitChange,
   onRectAnnotation,
   onPolygonAnnotation,
   onAnnotationClick,
@@ -71,6 +170,21 @@ export default function TwoDCanvas({
   const osdContainerRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const canvasIdRef = useRef<string>('');
+
+  // Compare (B) side
+  const rootRef = useRef<HTMLDivElement>(null);
+  const viewerBRef = useRef<OpenSeadragon.Viewer | null>(null);
+  const osdContainerBRef = useRef<HTMLDivElement>(null);
+  /** Pointer position for the spyglass, in root-element pixels. */
+  const lensRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeHandleRef = useRef<HTMLDivElement>(null);
+  /** Holds OSD's control docks above every image layer. */
+  const controlsLayerRef = useRef<HTMLDivElement>(null);
+  const syncingRef = useRef(false);
+  /** Bumped once the manifest cache is filled, so the B loader can run. */
+  const [manifestReady, setManifestReady] = useState(0);
+
+  const compareActive = compareMode !== 'single';
 
   // Rect drag state (pixel coords relative to OSD viewer element)
   const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -91,6 +205,13 @@ export default function TwoDCanvas({
   useEffect(() => { onPolygonAnnotationRef.current = onPolygonAnnotation; }, [onPolygonAnnotation]);
   useEffect(() => { onObjectClickRef.current = onObjectClick; }, [onObjectClick]);
   useEffect(() => { onCanvasesLoadedRef.current = onCanvasesLoaded; }, [onCanvasesLoaded]);
+
+  // The viewport sync handler is registered once but must see the live compare
+  // settings, so they are mirrored into refs (as with annotationMode above).
+  const compareModeRef = useRef(compareMode);
+  const compareZoomRef = useRef(compareZoom);
+  useEffect(() => { compareModeRef.current = compareMode; }, [compareMode]);
+  useEffect(() => { compareZoomRef.current = compareZoom; }, [compareZoom]);
 
   // Reset in-progress state when mode changes
   useEffect(() => {
@@ -133,12 +254,26 @@ export default function TwoDCanvas({
     });
     viewerRef.current = viewer;
 
-    // Overlay div inside OSD container → above canvas, below controls
-    const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
+    // The annotation overlay is a sibling of the viewer containers (see render),
+    // not a child of this one: viewer B is stacked between the two, and a
+    // clip-path on B must not cut the annotations. The overlay box matches A's
+    // element exactly, so `toPixel` coordinates are unchanged.
+
+    // Same reasoning for OSD's zoom / home / fullscreen buttons: they are built
+    // inside A's container, which sits under B, so comparing would bury them
+    // and swallow their clicks. Move the docks they live in up to the controls
+    // layer, which is above every image. They are absolutely positioned against
+    // their offset parent, and that layer has the same box as A's element, so
+    // the buttons keep their corners.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (viewer as any).container.appendChild(overlay);
-    overlayRef.current = overlay;
+    const docks = (viewer as any).controls as Record<string, HTMLElement> | undefined;
+    const controlsLayer = controlsLayerRef.current;
+    if (docks && controlsLayer) {
+      (['topleft', 'topright', 'bottomright', 'bottomleft'] as const).forEach((corner) => {
+        const dock = docks[corner];
+        if (dock) controlsLayer.appendChild(dock);
+      });
+    }
 
     // --- Rect mode: press → drag → drag-end ---
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -215,7 +350,6 @@ export default function TwoDCanvas({
     return () => {
       viewer.destroy();
       viewerRef.current = null;
-      overlayRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -229,21 +363,6 @@ export default function TwoDCanvas({
   // Load IIIF manifest (fetches once per manifestUrl, then opens canvas at currentCanvasIndex)
   useEffect(() => {
     if (!viewerRef.current || !manifestUrl) return;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pickLabel = (label: any): string => {
-      if (!label) return '';
-      if (typeof label === 'string') return label;
-      // v3: LanguageMap
-      if (typeof label === 'object') {
-        const preferred = label.ja || label.en || label.none || label['@none'];
-        if (Array.isArray(preferred) && preferred.length) return String(preferred[0]);
-        const firstKey = Object.keys(label)[0];
-        const first = firstKey ? label[firstKey] : null;
-        if (Array.isArray(first) && first.length) return String(first[0]);
-      }
-      return '';
-    };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const extractThumbnail = (canvas: any): string | undefined => {
@@ -283,35 +402,6 @@ export default function TwoDCanvas({
       };
       structures.forEach(walk);
       return map;
-    };
-
-    /** Image API service id of an image body, falling back to the body's own id. */
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const serviceIdOf = (body: any): string | undefined => {
-      if (!body) return undefined;
-      const svc = Array.isArray(body.service) ? body.service[0] : body.service;
-      return svc?.id || svc?.['@id'] || body.id || body['@id'];
-    };
-
-    /**
-     * Selectable image bodies of a canvas. A `Choice` body yields one entry per
-     * alternative (recipe 0033); any other image body yields a single entry.
-     */
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const extractChoices = (canvas: any): CanvasChoice[] => {
-      const body = canvas?.items?.[0]?.items?.[0]?.body;
-      if (!body) return [];
-      if (body.type === 'Choice' && Array.isArray(body.items)) {
-        return body.items
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          .map((alt: any, i: number) => {
-            const serviceId = serviceIdOf(alt);
-            return serviceId ? { label: pickLabel(alt.label) || `Image ${i + 1}`, serviceId } : null;
-          })
-          .filter((c: CanvasChoice | null): c is CanvasChoice => c !== null);
-      }
-      const serviceId = serviceIdOf(body);
-      return serviceId ? [{ label: pickLabel(body.label) || '', serviceId }] : [];
     };
 
     /**
@@ -394,10 +484,235 @@ export default function TwoDCanvas({
           lastOpenedRef.current?.url === manifestUrl && lastOpenedRef.current.canvasIndex === idx;
         openCanvas(canvases[idx], currentChoiceIndex, sameCanvas);
         lastOpenedRef.current = { url: manifestUrl, canvasIndex: idx };
+        // The cache is filled asynchronously; tell the B loader it can read it.
+        setManifestReady((n) => n + 1);
       } catch { /* ignore */ }
     };
     loadManifest();
   }, [manifestUrl, currentCanvasIndex, currentChoiceIndex]);
+
+  // --- Compare: viewer B ---------------------------------------------------
+
+  /**
+   * Puts B's image where A's is on screen.
+   *
+   * The two viewports cannot simply share bounds: OSD normalises every image to
+   * width 1 (height becomes h/w), so one viewport unit means a different number
+   * of image pixels in each viewer whenever the two choices differ in pixel
+   * size. Matching bounds would then misplace and mis-scale B.
+   *
+   * Instead this works in container pixels, which both viewers share: take two
+   * opposite corners of A's image, ask A where they land on screen, and fit B's
+   * own image corners to those same screen points. `zoom` magnifies B about
+   * `lens` (a container-pixel point) for the spyglass.
+   */
+  const alignB = useCallback((
+    viewerA: OpenSeadragon.Viewer,
+    viewerB: OpenSeadragon.Viewer,
+    lens: { x: number; y: number } | null,
+    zoom: number,
+  ) => {
+    const itemA = viewerA.world.getItemAt(0);
+    const itemB = viewerB.world.getItemAt(0);
+    if (!itemA || !itemB) return;
+
+    const sizeA = itemA.getContentSize();
+    // Where A's image corners sit in container pixels right now.
+    const tl = viewerA.viewport.pixelFromPoint(itemA.imageToViewportCoordinates(0, 0), true);
+    const br = viewerA.viewport.pixelFromPoint(
+      itemA.imageToViewportCoordinates(sizeA.x, sizeA.y), true,
+    );
+    if (!isFinite(tl.x) || !isFinite(br.x) || br.x === tl.x || br.y === tl.y) return;
+
+    // Magnify about the lens so the point under the cursor stays put.
+    const about = lens ?? { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 };
+    const left = about.x + (tl.x - about.x) * zoom;
+    const top = about.y + (tl.y - about.y) * zoom;
+    const widthPx = (br.x - tl.x) * zoom;
+
+    // B's image must start at the same screen point and be the same width.
+    // `fitBounds` would letterbox it (it fits to contain), so set zoom and
+    // centre directly.
+    //
+    // OSD zoom counts viewport widths per container width, so one viewport unit
+    // is `container.x * zoom` pixels. B's image spans `imgB.width` units, hence
+    // the zoom that renders it `widthPx` wide:
+    const imgB = itemB.getBounds(true);
+    const container = viewerB.viewport.getContainerSize();
+    const zoomB = widthPx / (imgB.width * container.x);
+    if (!isFinite(zoomB) || zoomB <= 0) return;
+
+    // Pan so that A's image top-left lands on B's. Only the width is matched:
+    // B keeps its own aspect ratio, as two choices of one canvas should agree
+    // in shape anyway, and forcing B's height would distort it if they differ.
+    const pxPerUnit = container.x * zoomB;
+    viewerB.viewport.zoomTo(zoomB, undefined, true);
+    viewerB.viewport.panTo(
+      new OpenSeadragon.Point(
+        imgB.x + (container.x / 2 - left) / pxPerUnit,
+        imgB.y + (container.y / 2 - top) / pxPerUnit,
+      ),
+      true,
+    );
+  }, []);
+  // B shows a second Choice of the same canvas. It never takes input: its
+  // viewport is slaved to A, so the two images stay registered pixel for pixel.
+
+  // Create B while comparing, destroy it when leaving compare mode.
+  useEffect(() => {
+    if (!compareActive || !osdContainerBRef.current) return;
+
+    const noGestures = {
+      scrollToZoom: false, clickToZoom: false, dblClickToZoom: false,
+      pinchToZoom: false, flickEnabled: false, dragToPan: false,
+    };
+    const viewerB = OpenSeadragon({
+      element: osdContainerBRef.current,
+      prefixUrl: 'https://openseadragon.github.io/openseadragon/images/',
+      showNavigationControl: false,
+      showNavigator: false,
+      mouseNavEnabled: false,
+      // A drives B's size, so B must not poll the container on its own frame.
+      autoResize: false,
+      // B has no springs of its own; it snaps to whatever A reports.
+      animationTime: 0,
+      springStiffness: 100,
+      blendTime: 0,
+      gestureSettingsMouse: noGestures,
+      gestureSettingsTouch: noGestures,
+      gestureSettingsPen: noGestures,
+      gestureSettingsUnknown: noGestures,
+    });
+    viewerBRef.current = viewerB;
+
+    return () => {
+      viewerB.destroy();
+      viewerBRef.current = null;
+    };
+  }, [compareActive]);
+
+  // Slave B's viewport to A's. One-directional: B originates no changes
+  // (mouseNavEnabled is false and nothing is bound to B), so there is no loop.
+  useEffect(() => {
+    const viewerA = viewerRef.current;
+    if (!compareActive || !viewerA) return;
+
+    const sync = () => {
+      const viewerB = viewerBRef.current;
+      if (!viewerB || syncingRef.current) return;
+      if (!viewerA.world.getItemCount() || !viewerB.world.getItemCount()) return;
+      syncingRef.current = true;
+      try {
+        // Spyglass magnifies B around the pointer; the others match A exactly.
+        const lens = compareModeRef.current === 'spyglass' ? lensRef.current : null;
+        alignB(viewerA, viewerB, lens, lens ? compareZoomRef.current : 1);
+      } finally {
+        syncingRef.current = false;
+      }
+    };
+
+    const syncResize = () => {
+      const viewerB = viewerBRef.current;
+      if (!viewerB) return;
+      viewerB.viewport.resize(viewerA.viewport.getContainerSize(), true);
+      sync();
+    };
+
+    viewerA.addHandler('viewport-change', sync);
+    viewerA.addHandler('open', sync);
+    viewerA.addHandler('resize', syncResize);
+    syncResize();
+
+    return () => {
+      viewerA.removeHandler('viewport-change', sync);
+      viewerA.removeHandler('open', sync);
+      viewerA.removeHandler('resize', syncResize);
+    };
+  }, [compareActive, alignB]);
+
+  // Open B's image (a Choice of the canvas A is showing).
+  useEffect(() => {
+    const viewerB = viewerBRef.current;
+    if (!compareActive || !viewerB) return;
+    const canvases = manifestCacheRef.current?.canvases;
+    if (!canvases?.length) return;
+
+    const idx = Math.max(0, Math.min(currentCanvasIndex, canvases.length - 1));
+    const choices = extractChoices(canvases[idx]);
+    const choice = choices[compareChoiceIndex];
+    if (!choice) return;
+
+    let cancelled = false;
+    viewerB.addOnceHandler('open', () => {
+      // Align as soon as B has an image; until then `sync` bails on item count.
+      if (cancelled) return;
+      const viewerA = viewerRef.current;
+      if (!viewerA || !viewerA.world.getItemCount()) return;
+      viewerB.viewport.resize(viewerA.viewport.getContainerSize(), true);
+      const lens = compareModeRef.current === 'spyglass' ? lensRef.current : null;
+      alignB(viewerA, viewerB, lens, lens ? compareZoomRef.current : 1);
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (viewerB as any).open(`${choice.serviceId}/info.json`);
+
+    return () => { cancelled = true; };
+  }, [compareActive, currentCanvasIndex, compareChoiceIndex, manifestUrl, manifestReady, alignB]);
+
+  // Cut or fade B. Spyglass rewrites clipPath imperatively on pointer move.
+  useEffect(() => {
+    const el = osdContainerBRef.current;
+    if (!el) return;
+    el.style.clipPath = compareClipOf(compareMode, compareSplit, lensRef.current, compareDirection);
+    el.style.opacity = compareMode === 'overlay' ? String(compareOpacity / 100) : '1';
+  }, [compareMode, compareSplit, compareDirection, compareOpacity, compareActive]);
+
+  // Re-align B whenever the mode or magnification changes. Leaving spyglass
+  // must undo its zoom: B keeps whatever viewport it was left with, and A need
+  // not move afterwards, so nothing else would correct it.
+  useEffect(() => {
+    const viewerA = viewerRef.current;
+    const viewerB = viewerBRef.current;
+    if (!compareActive || !viewerA || !viewerB) return;
+    if (!viewerA.world.getItemCount() || !viewerB.world.getItemCount()) return;
+    const lens = compareMode === 'spyglass' ? lensRef.current : null;
+    alignB(viewerA, viewerB, lens, lens ? compareZoom : 1);
+  }, [compareMode, compareZoom, compareActive, alignB]);
+
+  // Spyglass: follow the pointer over A, and magnify B inside the lens.
+  useEffect(() => {
+    if (compareMode !== 'spyglass') {
+      lensRef.current = null;
+      return;
+    }
+    const host = rootRef.current;
+    const elB = osdContainerBRef.current;
+    if (!host || !elB) return;
+
+    const onMove = (e: PointerEvent) => {
+      const r = host.getBoundingClientRect();
+      const lens = { x: e.clientX - r.left, y: e.clientY - r.top };
+      lensRef.current = lens;
+      elB.style.clipPath = `circle(${LENS_RADIUS}px at ${lens.x}px ${lens.y}px)`;
+
+      const viewerA = viewerRef.current;
+      const viewerB = viewerBRef.current;
+      if (!viewerA || !viewerB || !viewerB.world.getItemCount()) return;
+      // Re-align about the new lens point, so the place under the cursor is the
+      // same in both images and only the magnification differs.
+      alignB(viewerA, viewerB, lens, compareZoom);
+    };
+    const onLeave = () => {
+      lensRef.current = null;
+      elB.style.clipPath = CLIP_HIDDEN;
+    };
+
+    host.addEventListener('pointermove', onMove);
+    host.addEventListener('pointerleave', onLeave);
+    return () => {
+      host.removeEventListener('pointermove', onMove);
+      host.removeEventListener('pointerleave', onLeave);
+    };
+  }, [compareMode, compareZoom, compareActive, alignB]);
 
   // Draw annotation overlays
   const drawOverlays = useCallback(() => {
@@ -461,23 +776,74 @@ export default function TwoDCanvas({
     };
   }, [drawOverlays]);
 
+  // Drag the swipe divider. Updates clip-path and the handle imperatively for a
+  // smooth 60fps drag, and commits the value to the owner on release.
+  const onSwipeDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const root = rootRef.current;
+    const elB = osdContainerBRef.current;
+    const handle = swipeHandleRef.current;
+    if (!root || !elB) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const vertical = compareDirection === 'vertical';
+    let latest = compareSplit;
+
+    const move = (ev: PointerEvent) => {
+      const r = root.getBoundingClientRect();
+      const pct = vertical
+        ? ((ev.clientY - r.top) / r.height) * 100
+        : ((ev.clientX - r.left) / r.width) * 100;
+      latest = Math.min(100, Math.max(0, pct));
+      elB.style.clipPath = compareClipOf('swipe', latest, null, compareDirection);
+      if (handle) {
+        if (vertical) handle.style.top = `${latest}%`;
+        else handle.style.left = `${latest}%`;
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      onCompareSplitChange?.(latest);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }, [compareDirection, compareSplit, onCompareSplitChange]);
+
   const cursor = annotationMode === 'none' ? 'default' : annotationMode === 'polygon' ? 'crosshair' : 'crosshair';
 
   return (
-    <div className="relative w-full h-full bg-gray-900" style={{ cursor }}>
-      <div ref={osdContainerRef} className="absolute inset-0" />
+    // `isolate` makes this a stacking context, so the z-indexes below are
+    // resolved among themselves and cannot rise above the page's own chrome
+    // (the canvas / compare switcher) that is layered over this component.
+    <div ref={rootRef} className="relative isolate w-full h-full bg-gray-900" style={{ cursor }}>
+      {/* A: the interactive viewer — all drawing and clicking happens here. */}
+      <div ref={osdContainerRef} className="absolute inset-0" style={{ zIndex: 0 }} />
+
+      {/* B: the reference image, cut by clip-path or faded. Never takes input. */}
+      <div
+        ref={osdContainerBRef}
+        className="absolute inset-0"
+        style={{ zIndex: 10, pointerEvents: 'none', display: compareActive ? 'block' : 'none' }}
+      />
+
+      {/* Annotations — above both images, so a clip-path on B never cuts them. */}
+      <div ref={overlayRef} className="absolute inset-0 pointer-events-none" style={{ zIndex: 20 }} />
 
       {/* Rect drag preview */}
       {dragRect && (
         <div
           className="absolute pointer-events-none border-2 border-blue-500 bg-blue-500/20"
-          style={{ left: dragRect.x, top: dragRect.y, width: dragRect.w, height: dragRect.h }}
+          style={{ left: dragRect.x, top: dragRect.y, width: dragRect.w, height: dragRect.h, zIndex: 30 }}
         />
       )}
 
       {/* Polygon in-progress preview */}
       {annotationMode === 'polygon' && polygonPreview.length > 0 && (
-        <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+        <svg
+          className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
+          style={{ zIndex: 30 }}
+        >
           <polyline
             points={polygonPreview.map(p => `${p.x},${p.y}`).join(' ')}
             fill="rgba(59,130,246,0.15)"
@@ -491,8 +857,50 @@ export default function TwoDCanvas({
         </svg>
       )}
 
+      {/* Swipe divider. Dragging writes the clip-path and its own position
+          directly, and only reports the final value on release — the page that
+          owns `split` is large and should not re-render on every frame. */}
+      {compareMode === 'swipe' && (
+        <div
+          ref={swipeHandleRef}
+          role="separator"
+          aria-orientation={compareDirection === 'vertical' ? 'horizontal' : 'vertical'}
+          aria-label="Compare divider"
+          onPointerDown={onSwipeDown}
+          className={`absolute flex items-center justify-center touch-none ${
+            compareDirection === 'vertical'
+              ? 'left-0 right-0 h-4 -mt-2 cursor-ns-resize'
+              : 'top-0 bottom-0 w-4 -ml-2 cursor-ew-resize'
+          }`}
+          style={{
+            zIndex: 40,
+            ...(compareDirection === 'vertical'
+              ? { top: `${compareSplit}%` }
+              : { left: `${compareSplit}%` }),
+          }}
+        >
+          <div
+            className={`bg-white shadow-[0_0_4px_rgba(0,0,0,0.6)] ${
+              compareDirection === 'vertical' ? 'h-0.5 w-full' : 'w-0.5 h-full'
+            }`}
+          />
+          <div className="absolute w-7 h-7 rounded-full bg-white shadow flex items-center justify-center text-gray-700 text-xs select-none">
+            {compareDirection === 'vertical' ? '⇕' : '⇔'}
+          </div>
+        </div>
+      )}
+
+      {/* OSD's own buttons, re-parented here on init so they stay clickable
+          above B. The layer itself lets pointer events through; the docks
+          inside it are opaque to them, so drawing on A is unaffected. */}
+      <div
+        ref={controlsLayerRef}
+        className="absolute inset-0 pointer-events-none [&>*]:pointer-events-auto"
+        style={{ zIndex: 50 }}
+      />
+
       {annotationMode !== 'none' && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-[var(--card-bg)]/90 backdrop-blur-sm border border-[var(--border)] rounded-lg px-4 py-2 text-sm text-[var(--text-secondary)]">
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[var(--card-bg)]/90 backdrop-blur-sm border border-[var(--border)] rounded-lg px-4 py-2 text-sm text-[var(--text-secondary)]">
           {annotationMode === 'rect'
             ? 'Drag to select a region'
             : `Click to add points (${polygonPreview.length}) — double-click to close polygon`}

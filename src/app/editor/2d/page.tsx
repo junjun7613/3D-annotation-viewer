@@ -8,7 +8,7 @@ import { useAuthState } from 'react-firebase-hooks/auth';
 import type { NextPage } from 'next';
 import SignIn from '@/app/components/SignIn';
 import ProjectSwitcher from '@/app/components/ProjectSwitcher';
-import type { Annotation2D, CanvasInfo } from '@/app/components/TwoDCanvas';
+import type { Annotation2D, CanvasInfo, CompareMode, SwipeDirection } from '@/app/components/TwoDCanvas';
 
 const TwoDCanvas = dynamic(() => import('@/app/components/TwoDCanvas'), { ssr: false });
 import { FaPencilAlt, FaBook, FaRegFilePdf, FaTrashAlt, FaList, FaUpload } from 'react-icons/fa';
@@ -57,6 +57,22 @@ import {
   TagDialog,
 } from '@/app/components/dialogs';
 import RegionAnnotationList from '@/app/components/RegionAnnotationList';
+import { panelHeadingClass } from '@/app/components/panelStyles';
+
+// Display modes offered when the canvas has a Choice body. `single` is the
+// plain one-image view; the rest show a second choice over the first.
+const COMPARE_MODES: { value: CompareMode; label: string }[] = [
+  { value: 'single', label: '単体' },
+  { value: 'swipe', label: 'スワイプ' },
+  { value: 'spyglass', label: 'ルーペ' },
+  { value: 'overlay', label: '重ね' },
+];
+
+const compareLabelClass = 'flex items-center gap-1 text-[11px] leading-tight text-white/80';
+// `text-black` keeps the open menu legible: the popup is drawn by the OS in its
+// own colours, not against the dark bar.
+const compareSelectClass =
+  'bg-white/10 text-white rounded px-1.5 py-0.5 text-[11px] max-w-[10rem] [&>option]:text-black';
 
 const Home: NextPage = () => {
   const [user] = useAuthState(auth);
@@ -69,6 +85,15 @@ const Home: NextPage = () => {
   const [currentChoiceIndex, setCurrentChoiceIndex] = useState(0);
   const CANVAS_PAGE_SIZE = 5;
 
+  // How the chosen images are shown: one at a time, or two compared. Annotations
+  // always belong to the A side (they are shared across choices anyway).
+  const [compareMode, setCompareMode] = useState<CompareMode>('single');
+  const [compareChoiceIndex, setCompareChoiceIndex] = useState(1);
+  const [compareSplit, setCompareSplit] = useState(50);
+  const [compareDirection, setCompareDirection] = useState<SwipeDirection>('horizontal');
+  const [compareOpacity, setCompareOpacity] = useState(50);
+  const [compareZoom, setCompareZoom] = useState(2);
+
   // Selectable image bodies of the current canvas (IIIF `Choice`, e.g. VL / IR /
   // UVF of one subject). They all paint the same canvas, so annotations are shared.
   const currentChoices = canvases[currentCanvasIndex]?.choices ?? [];
@@ -76,7 +101,23 @@ const Home: NextPage = () => {
   // Reset the choice when moving to another canvas, which may offer different ones.
   useEffect(() => {
     setCurrentChoiceIndex(0);
+    setCompareMode('single');
+    setCompareChoiceIndex(1);
   }, [currentCanvasIndex]);
+
+  // Comparing needs two choices; fall back if the canvas cannot offer them.
+  useEffect(() => {
+    if (currentChoices.length <= 1) setCompareMode('single');
+    else if (compareChoiceIndex >= currentChoices.length) setCompareChoiceIndex(1);
+  }, [currentChoices.length, compareChoiceIndex]);
+
+  // A and B must differ; nudge B aside when A is moved onto it.
+  useEffect(() => {
+    if (compareMode === 'single' || currentChoices.length <= 1) return;
+    if (compareChoiceIndex === currentChoiceIndex) {
+      setCompareChoiceIndex((currentChoiceIndex + 1) % currentChoices.length);
+    }
+  }, [compareMode, compareChoiceIndex, currentChoiceIndex, currentChoices.length]);
 
   // Canvas groups from the manifest's `structures` (e.g. 表面 / 裏面, each holding
   // the same subject shot under different imaging modalities). Empty when the
@@ -1995,6 +2036,9 @@ const Home: NextPage = () => {
                     thumbnail: canvases[idx]?.thumbnail,
                     onSelect: () => setCurrentCanvasIndex(idx),
                   }));
+              // Comparing needs two images of one canvas, i.e. a Choice body.
+              // This implies variants.length > 1, so the guard below never hides it.
+              const canCompare = currentChoices.length > 1;
               // Nothing to switch between — don't render chrome over the image.
               if (subjects.length <= 1 && variants.length <= 1) return null;
               return (
@@ -2019,7 +2063,10 @@ const Home: NextPage = () => {
                       })}
                     </div>
                   )}
-                  {variants.length > 1 && (
+                  {/* Thumbnail tabs for the canvases of a group. A canvas whose
+                      body is a Choice puts its images in the dropdown row below
+                      instead, so the chrome stays two rows at most. */}
+                  {variants.length > 1 && !canCompare && (
                     <div className="flex items-center gap-1" role="tablist" aria-label="撮影方法">
                       {variants.map((v) => (
                         <button
@@ -2043,6 +2090,102 @@ const Home: NextPage = () => {
                           <span className="max-w-[80px] truncate">{v.label}</span>
                         </button>
                       ))}
+                    </div>
+                  )}
+
+                  {/* One inline row: mode, then the controls that mode needs.
+                      Dropdowns rather than tabs keep this to a single line
+                      however many choices the canvas offers. */}
+                  {canCompare && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1">
+                      <label className={compareLabelClass}>
+                        <span className="sr-only">表示方法</span>
+                        <select
+                          value={compareMode}
+                          onChange={(e) => setCompareMode(e.target.value as CompareMode)}
+                          className={compareSelectClass}
+                        >
+                          {COMPARE_MODES.map((m) => (
+                            <option key={m.value} value={m.value}>{m.label}</option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {/* The image shown on its own, or the A side when comparing. */}
+                      <label className={compareLabelClass}>
+                        {compareMode === 'single' ? '画像' : 'A'}
+                        <select
+                          value={currentChoiceIndex}
+                          onChange={(e) => setCurrentChoiceIndex(Number(e.target.value))}
+                          className={compareSelectClass}
+                        >
+                          {currentChoices.map((ch, i) => (
+                            <option key={`a-${ch.serviceId}-${i}`} value={i}>{ch.label}</option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {compareMode !== 'single' && (
+                        <label className={compareLabelClass}>
+                          B
+                          <select
+                            value={compareChoiceIndex}
+                            onChange={(e) => setCompareChoiceIndex(Number(e.target.value))}
+                            className={compareSelectClass}
+                          >
+                            {currentChoices.map((ch, i) => (
+                              <option key={`b-${ch.serviceId}-${i}`} value={i} disabled={i === currentChoiceIndex}>
+                                {ch.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+
+                      {compareMode === 'swipe' && (
+                        <label className={compareLabelClass}>
+                          向き
+                          <select
+                            value={compareDirection}
+                            onChange={(e) => setCompareDirection(e.target.value as SwipeDirection)}
+                            className={compareSelectClass}
+                          >
+                            <option value="horizontal">左右</option>
+                            <option value="vertical">上下</option>
+                          </select>
+                        </label>
+                      )}
+
+                      {compareMode === 'spyglass' && (
+                        <label className={compareLabelClass}>
+                          倍率
+                          <select
+                            value={compareZoom}
+                            onChange={(e) => setCompareZoom(Number(e.target.value))}
+                            className={compareSelectClass}
+                          >
+                            {[1, 2, 3, 4].map((z) => (
+                              <option key={z} value={z}>{z}×</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+
+                      {compareMode === 'overlay' && (
+                        <label className={compareLabelClass}>
+                          不透明度
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={compareOpacity}
+                            onChange={(e) => setCompareOpacity(Number(e.target.value))}
+                            className="w-24 accent-blue-400"
+                            aria-label="B の不透明度"
+                          />
+                          <span className="w-8 tabular-nums text-right">{compareOpacity}%</span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2115,6 +2258,10 @@ const Home: NextPage = () => {
                 </div>
               );
             })()}
+            {/* Below the switchers above, which are absolutely positioned over
+                it: without an explicit layer the viewer comes later in the DOM
+                and its own stacking context would cover them. */}
+            <div className="absolute inset-0 z-0">
             <TwoDCanvas
               manifestUrl={manifestUrl}
               annotations={annotations2D}
@@ -2123,6 +2270,13 @@ const Home: NextPage = () => {
               focusAnnotationId={focusAnnotationId}
               currentCanvasIndex={currentCanvasIndex}
               currentChoiceIndex={currentChoiceIndex}
+              compareMode={compareMode}
+              compareChoiceIndex={compareChoiceIndex}
+              compareSplit={compareSplit}
+              compareDirection={compareDirection}
+              compareOpacity={compareOpacity}
+              compareZoom={compareZoom}
+              onCompareSplitChange={setCompareSplit}
               onCanvasesLoaded={setCanvases}
               onRectAnnotation={handleRectAnnotation}
               onPolygonAnnotation={handlePolygonAnnotation2D}
@@ -2161,6 +2315,7 @@ const Home: NextPage = () => {
                 setObjectAnnotationPanelOpen(true);
               }}
             />
+            </div>
             {/* Annotation mode toolbar */}
             <div className="absolute top-4 left-4 z-[100] flex flex-col gap-1">
               <div className="flex flex-col bg-[var(--card-bg)]/95 rounded-lg shadow-lg backdrop-blur-sm border border-[var(--border)] overflow-hidden">
@@ -2408,42 +2563,28 @@ const Home: NextPage = () => {
                 <span>このアノテーションは他プロジェクトのものです（読み取り専用）。</span>
               </div>
             )}
-            {/* Description（左 2）+ タグ（右 1）の 2 列。タグは 4 タブの外側に置き、常に一覧できるようにする */}
+            {/* タイトルはアノテーション全体のものなので、Description の中ではなく
+                その上に独立して置く。下は タグ（左 1）+ Description（右 2）の 2 列。
+                タグは 4 タブの外側に置き、常に一覧できるようにする */}
+            <div className="flex items-center gap-2 mb-2 flex-shrink-0">
+              <h2 className="text-base font-semibold m-0 min-w-0 truncate text-[var(--text-primary)]">
+                {infoPanelContent?.title || (
+                  <span className="font-normal text-[var(--text-secondary)]">（タイトルなし）</span>
+                )}
+              </h2>
+              {annotationCanEdit && (
+                <button
+                  onClick={handleTitleOpenDialog}
+                  className="flex-shrink-0 text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
+                  title="Edit title"
+                >
+                  <FaPencilAlt className="w-3 h-3" />
+                </button>
+              )}
+            </div>
             <div className="border-b border-[var(--border)] pb-3 mb-3 flex-shrink-0 flex gap-3 overflow-hidden" style={{ minHeight: '220px', maxHeight: '300px' }}>
-              <div className="card h-full flex-[2] min-w-0">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-semibold m-0 text-[var(--text-primary)]">
-                      {infoPanelContent?.title || 'DESCRIPTION'}
-                    </h3>
-                    {annotationCanEdit && (
-                      <button
-                        onClick={handleTitleOpenDialog}
-                        className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
-                        title="Edit title"
-                      >
-                        <FaPencilAlt className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                  {annotationCanEdit && (
-                    <button
-                      onClick={handleDescOpenDialog}
-                      className="btn-icon btn-icon-sm btn-secondary"
-                      title="Edit description"
-                    >
-                      <FaPencilAlt />
-                    </button>
-                  )}
-                </div>
-                <div
-                  className="description-content overflow-y-auto max-h-56 text-sm leading-relaxed text-[var(--text-secondary)]"
-                  onClick={handleDescriptionClick}
-                  dangerouslySetInnerHTML={{ __html: desc || '' }}
-                ></div>
-              </div>
               <div className="card h-full flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-                <h3 className="text-base font-semibold m-0 mb-3 text-[var(--text-primary)] flex-shrink-0">Tags</h3>
+                <h3 className={panelHeadingClass}>Tags</h3>
                 <div className="flex flex-wrap items-start content-start gap-1.5 overflow-y-auto flex-1 min-h-0">
                   {(infoPanelContent?.tags ?? []).map((tag, index) => (
                     <span
@@ -2476,6 +2617,25 @@ const Home: NextPage = () => {
                     </button>
                   )}
                 </div>
+              </div>
+              <div className="card h-full flex-[2] min-w-0 min-h-0 flex flex-col overflow-hidden">
+                <div className="flex items-center justify-between gap-2 mb-2 flex-shrink-0">
+                  <h3 className={panelHeadingClass}>Description</h3>
+                  {annotationCanEdit && (
+                    <button
+                      onClick={handleDescOpenDialog}
+                      className="btn-icon btn-icon-sm btn-secondary"
+                      title="Edit description"
+                    >
+                      <FaPencilAlt />
+                    </button>
+                  )}
+                </div>
+                <div
+                  className="description-content overflow-y-auto flex-1 min-h-0 text-sm leading-relaxed text-[var(--text-secondary)]"
+                  onClick={handleDescriptionClick}
+                  dangerouslySetInnerHTML={{ __html: desc || '' }}
+                ></div>
               </div>
             </div>
             <div className="flex-1 overflow-hidden flex flex-col">

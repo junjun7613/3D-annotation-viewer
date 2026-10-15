@@ -54,6 +54,7 @@ import {
   DescriptionDialog,
 } from '@/app/components/dialogs';
 import RegionAnnotationList from '@/app/components/RegionAnnotationList';
+import { panelHeadingClass } from '@/app/components/panelStyles';
 import PolygonStyleControl from '@/app/components/PolygonStyleControl';
 import LightIntensityControl from '@/app/components/LightIntensityControl';
 
@@ -2148,42 +2149,28 @@ const Home: NextPage = () => {
                 <span>このアノテーションは他プロジェクトのものです（読み取り専用）。</span>
               </div>
             )}
-            {/* Description（左 2）+ タグ（右 1）の 2 列。タグは 4 タブの外側に置き、常に一覧できるようにする */}
+            {/* タイトルはアノテーション全体のものなので、Description の中ではなく
+                その上に独立して置く。下は タグ（左 1）+ Description（右 2）の 2 列。
+                タグは 4 タブの外側に置き、常に一覧できるようにする */}
+            <div className="flex items-center gap-2 mb-2 flex-shrink-0">
+              <h2 className="text-base font-semibold m-0 min-w-0 truncate text-[var(--text-primary)]">
+                {infoPanelContent?.title || (
+                  <span className="font-normal text-[var(--text-secondary)]">（タイトルなし）</span>
+                )}
+              </h2>
+              {annotationCanEdit && (
+                <button
+                  onClick={handleTitleOpenDialog}
+                  className="flex-shrink-0 text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
+                  title="Edit title"
+                >
+                  <FaPencilAlt className="w-3 h-3" />
+                </button>
+              )}
+            </div>
             <div className="border-b border-[var(--border)] pb-3 mb-3 flex-shrink-0 flex gap-3 overflow-hidden" style={{ minHeight: '220px', maxHeight: '300px' }}>
-              <div className="card h-full flex-[2] min-w-0">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-semibold m-0 text-[var(--text-primary)]">
-                      {infoPanelContent?.title || 'DESCRIPTION'}
-                    </h3>
-                    {annotationCanEdit && (
-                      <button
-                        onClick={handleTitleOpenDialog}
-                        className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors"
-                        title="Edit title"
-                      >
-                        <FaPencilAlt className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                  {annotationCanEdit && (
-                    <button
-                      onClick={handleDescOpenDialog}
-                      className="btn-icon btn-icon-sm btn-secondary"
-                      title="Edit description"
-                    >
-                      <FaPencilAlt />
-                    </button>
-                  )}
-                </div>
-                <div
-                  className="description-content overflow-y-auto max-h-56 text-sm leading-relaxed text-[var(--text-secondary)]"
-                  onClick={handleDescriptionClick}
-                  dangerouslySetInnerHTML={{ __html: desc || '' }}
-                ></div>
-              </div>
               <div className="card h-full flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-                <h3 className="text-base font-semibold m-0 mb-3 text-[var(--text-primary)] flex-shrink-0">Tags</h3>
+                <h3 className={panelHeadingClass}>Tags</h3>
                 <div className="flex flex-wrap items-start content-start gap-1.5 overflow-y-auto flex-1 min-h-0">
                   {(infoPanelContent?.tags ?? []).map((tag, index) => (
                     <span
@@ -2216,6 +2203,25 @@ const Home: NextPage = () => {
                     </button>
                   )}
                 </div>
+              </div>
+              <div className="card h-full flex-[2] min-w-0 min-h-0 flex flex-col overflow-hidden">
+                <div className="flex items-center justify-between gap-2 mb-2 flex-shrink-0">
+                  <h3 className={panelHeadingClass}>Description</h3>
+                  {annotationCanEdit && (
+                    <button
+                      onClick={handleDescOpenDialog}
+                      className="btn-icon btn-icon-sm btn-secondary"
+                      title="Edit description"
+                    >
+                      <FaPencilAlt />
+                    </button>
+                  )}
+                </div>
+                <div
+                  className="description-content overflow-y-auto flex-1 min-h-0 text-sm leading-relaxed text-[var(--text-secondary)]"
+                  onClick={handleDescriptionClick}
+                  dangerouslySetInnerHTML={{ __html: desc || '' }}
+                ></div>
               </div>
             </div>
             <div className="flex-1 overflow-hidden flex flex-col">
