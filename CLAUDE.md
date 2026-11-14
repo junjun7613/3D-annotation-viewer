@@ -47,6 +47,7 @@ src/
     components/                    # ProjectSwitcher, RegionAnnotationList, dialogs/ 等
     editor/{2d,3d,textual}/page.tsx
     projects/[pid]/page.tsx        # プロジェクト個別画面
+    viewer/mirador/page.tsx        # Mirador 4.3.0 ビューア（?manifest=...、自サイト API には ID トークン付与）
     api/                           # IIIF / RDF 出力、プロジェクト招待
   lib/services/                    # objectMetadata, objectAnnotation, projects
 scripts/                           # マイグレーション群（docs/migrations.md 参照）
@@ -126,7 +127,8 @@ TEI XML と領域ノードのリンク管理。詳細: [docs/textual-editor.md](
   - 3D 点 → `PointSelector` / 3D ポリゴン → `PolygonZSelector`（WKT）
   - 2D 矩形 → `FragmentSelector`（xywh=percent）/ 2D ポリゴン → `SvgSelector`
 - Linked Resource 詳細は IIIF に含めず RDF に委ねる（共通 URI で相互参照）
-- 例外：タグは `purpose: "tagging"` の TextualBody として出力（URI を持たない短い文字列で、外部ビューアでもそのまま意味を持つため）。タグを持つアノテーションのみ `motivation` / `body` が配列になる
+- 例外：タグは `purpose: "tagging"` の TextualBody として出力（URI を持たない短い文字列で、外部ビューアでもそのまま意味を持つため）。タグを持つアノテーションのみ `motivation` が配列になる
+- タイトルは Annotation の `label`（言語マップ）に加え、body 先頭に `text/plain` の TextualBody として出力（Mirador は body の `value` しか一覧に表示しないため）。本文 body の `value` には複製しない
 
 ---
 

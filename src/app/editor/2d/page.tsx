@@ -1521,12 +1521,18 @@ const Home: NextPage = () => {
   };
 
   const [isIIIFScopeDialogOpen, setIsIIIFScopeDialogOpen] = useState(false);
-  const openIIIFManifest = async (scope: 'project' | 'all') => {
+  const openIIIFManifest = async (scope: 'project' | 'all', target: 'json' | 'mirador' = 'json') => {
     if (!manifestUrl) return;
     const slug = createSlug(manifestUrl);
     const url = scope === 'project' && projectId
       ? `/api/3/${slug}/manifest?pid=${encodeURIComponent(projectId)}`
       : `/api/3/${slug}/manifest`;
+    if (target === 'mirador') {
+      // private プロジェクトの認証はビューアページ側で ID トークンを付与して行う
+      window.open(`/viewer/mirador?manifest=${encodeURIComponent(url)}`, '_blank', 'noopener,noreferrer');
+      setIsIIIFScopeDialogOpen(false);
+      return;
+    }
     if (scope === 'project' && currentProject?.visibility === 'private') {
       if (!user) {
         alert('private プロジェクトの IIIF 出力にはサインインが必要です。');
@@ -1555,11 +1561,7 @@ const Home: NextPage = () => {
   };
   const handleIIIFButtonClick = () => {
     if (!manifestUrl) return;
-    if (projectId) {
-      setIsIIIFScopeDialogOpen(true);
-    } else {
-      openIIIFManifest('all');
-    }
+    setIsIIIFScopeDialogOpen(true);
   };
 
   const deleteMedia = (id: string, index: number) => {
@@ -3170,26 +3172,28 @@ const Home: NextPage = () => {
                 どの範囲のアノテーションを含めて出力しますか？
               </p>
               <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => openIIIFManifest('project')}
-                  className="text-left p-3 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] hover:bg-blue-50 dark:hover:bg-blue-900/10 transition-colors"
-                >
-                  <p className="text-sm font-medium text-[var(--text-primary)]">現在のプロジェクトのみ</p>
-                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    自プロジェクトのアノテーションと、プロジェクトのメタデータを含める
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openIIIFManifest('all')}
-                  className="text-left p-3 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] hover:bg-blue-50 dark:hover:bg-blue-900/10 transition-colors"
-                >
-                  <p className="text-sm font-medium text-[var(--text-primary)]">すべてのアノテーション</p>
-                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    この資料に紐づく全プロジェクトのアノテーションを含める
-                  </p>
-                </button>
+                {(projectId
+                  ? [
+                      { scope: 'project' as const, title: '現在のプロジェクトのみ', desc: '自プロジェクトのアノテーションと、プロジェクトのメタデータを含める' },
+                      { scope: 'all' as const, title: 'すべてのアノテーション', desc: 'この資料に紐づく全プロジェクト（public）のアノテーションを含める' },
+                    ]
+                  : [
+                      { scope: 'all' as const, title: 'すべてのアノテーション', desc: 'この資料に紐づく全プロジェクト（public）のアノテーションを含める' },
+                    ]
+                ).map(({ scope, title, desc }) => (
+                  <div key={scope} className="p-3 rounded-lg border border-[var(--border)]">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">{title}</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{desc}</p>
+                    <div className="flex gap-2 mt-2">
+                      <button type="button" onClick={() => openIIIFManifest(scope, 'json')} className="btn-secondary text-xs">
+                        JSON を開く
+                      </button>
+                      <button type="button" onClick={() => openIIIFManifest(scope, 'mirador')} className="btn-secondary text-xs">
+                        Mirador で表示
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
               <div className="flex justify-end">
                 <button type="button" onClick={() => setIsIIIFScopeDialogOpen(false)} className="btn-secondary">
@@ -3696,7 +3700,7 @@ const Home: NextPage = () => {
             </div>
             <div className="w-full h-[calc(100%-4rem)]">
               <iframe
-                src={`https://projectmirador.org/embed/?iiif-content=${encodeURIComponent(selectedIIIF.manifestUrl)}`}
+                src={`/viewer/mirador?highlight=0&manifest=${encodeURIComponent(selectedIIIF.manifestUrl)}`}
                 className="w-full h-full border-0"
                 title="IIIF Mirador Viewer"
                 allow="fullscreen"

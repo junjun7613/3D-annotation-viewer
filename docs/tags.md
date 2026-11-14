@@ -207,8 +207,10 @@ Web Annotation Data Model の tagging body を使う。Presentation 3.0 §3.5 �
 {
   "id": ".../annotation/a1",
   "type": "Annotation",
+  "label": { "none": ["武士図像の考察"] },
   "motivation": ["commenting", "tagging"],
   "body": [
+    { "type": "TextualBody", "format": "text/plain", "value": "武士図像の考察" },
     { "type": "TextualBody", "format": "text/html", "value": "<p>本文…</p>", "label": "武士図像の考察" },
     { "type": "TextualBody", "value": "武士", "purpose": "tagging", "label": { "none": ["身分"] } },
     { "type": "TextualBody", "value": "町人", "purpose": "tagging", "label": { "none": ["身分"] } },
@@ -228,8 +230,9 @@ Web Annotation Data Model の tagging body を使う。Presentation 3.0 §3.5 �
 
 ### 後方互換
 
-- **タグが 0 件のアノテーションは従来どおり**の出力（`motivation: "commenting"`、`body` は単一オブジェクト）。既存マニフェストの形は変わらない
-- タグがある場合のみ `motivation` が配列に、`body` が配列になる。本文 body は常に配列の先頭に置くので、先頭だけを読むビューアでも本文は表示される
+- タグがある場合のみ `motivation` が配列になる。タグが 0 件なら `motivation: "commenting"` のまま
+- `body` の並びは「タイトル（`text/plain`、タイトルがある場合のみ）→ 本文（`text/html`）→ タグ」。タイトルも本文もタグも無い場合のみ単一オブジェクト
+- タイトル body は Mirador などがアノテーション一覧に `label` を表示せず、body の `value` だけを表示するために置いている。タイトルの正規の置き場所は Annotation の `label`。本文 body の `value` にはタイトルを複製しない（本文が未入力かどうかを区別できるようにするため）
 - 型は `IIIFAnnotation.motivation: string | string[]` / `body: IIIFTextualBody | IIIFTextualBody[]`（[types/main.ts](../src/types/main.ts)）
 
 ### 参考: 採らなかった案

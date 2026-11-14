@@ -3282,7 +3282,7 @@ const Home: NextPage = () => {
             </div>
             <div className="w-full h-[calc(100%-4rem)]">
               <iframe
-                src={`https://projectmirador.org/embed/?iiif-content=${encodeURIComponent(selectedIIIF.manifestUrl)}`}
+                src={`/viewer/mirador?highlight=0&manifest=${encodeURIComponent(selectedIIIF.manifestUrl)}`}
                 className="w-full h-full border-0"
                 title="IIIF Mirador Viewer"
                 allow="fullscreen"

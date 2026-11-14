@@ -163,9 +163,11 @@ export interface IIIFTextualBody {
 export interface IIIFAnnotation {
   id: string;
   type: string;
+  // アノテーションのタイトル（IIIF v3 言語マップ）
+  label?: Record<string, string[]>;
   // タグを含む場合は ['commenting', 'tagging'] のように配列になる
   motivation: string | string[];
-  // 本文のみなら単一、タグを伴う場合は配列
+  // 本文のみなら単一。タイトル（先頭の text/plain ボディ）やタグを伴う場合は配列
   body: IIIFTextualBody | IIIFTextualBody[];
   target: Record<string, unknown>;
   seeAlso?: Record<string, unknown>[];

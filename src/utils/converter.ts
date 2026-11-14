@@ -536,11 +536,23 @@ function convertAnnotationToIIIF(
     label: { none: [tag.key] },
   }));
 
+  // タイトルの出力。
+  //   - Annotation.label（IIIF v3 の言語マップ）: タイトルの正規の置き場所。
+  //   - タイトル専用の TextualBody（body 先頭）: Mirador 等の主要ビューアは body の value のみを
+  //     一覧に表示し label を表示しないため、表示用に別ボディとして出す。
+  //     mainBody の value には複製しないので「本文が未入力」との区別は保たれる。
+  const title = typeof doc.data.body.label === 'string' ? doc.data.body.label.trim() : '';
+  const titleBodies: IIIFTextualBody[] = title
+    ? [{ type: 'TextualBody', format: 'text/plain', value: title }]
+    : [];
+
+  const bodies = [...titleBodies, mainBody, ...tagBodies];
   const annotation: IIIFAnnotation = {
     id: `${newUrl}/annotation/${doc.id}`,
     type: 'Annotation',
+    ...(title ? { label: { none: [title] } } : {}),
     motivation: tagBodies.length > 0 ? ['commenting', 'tagging'] : 'commenting',
-    body: tagBodies.length > 0 ? [mainBody, ...tagBodies] : mainBody,
+    body: bodies.length > 1 ? bodies : mainBody,
     target,
   };
 
