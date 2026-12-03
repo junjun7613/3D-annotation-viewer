@@ -511,9 +511,10 @@ export function buildTurtle(
             ttl += `  rdf:predicate :${rel.relation} ;\n`;
             ttl += `  rdf:object <${annoBase}/${rel.annotationId}>`;
             if (rel.createdBy) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${rel.createdBy}>`;
-            if (rel.createdAt) ttl += ` ;\n  crm:P4_has_time-span "${new Date(rel.createdAt).toISOString()}"^^xsd:dateTime`;
+            if (rel.createdAt) ttl += ` ;\n  crm:P4_has_time-span <${stmtUri}/time-span>`;
             if (rel.comment) ttl += ` ;\n  crm:P3_has_note "${rel.comment.replace(/"/g, '\\"')}"`;
             ttl += ' .\n';
+            if (rel.createdAt) ttl += buildTimeSpan(stmtUri, rel.createdAt);
           }
         } else {
           ttl += ' .\n';
@@ -521,6 +522,17 @@ export function buildTurtle(
       });
     });
 
+  return ttl;
+}
+
+// 付与時点を crm:E52_Time-Span ノードとして出力する（P4 の値域は E52 で、リテラルは置けない）。
+// 付与は一時点なので、開始の最早（P82a）と終了の最遅（P82b）に同じ時刻を入れる。
+// URI は {付与行為の URI}/time-span。
+function buildTimeSpan(ownerUri: string, at: number): string {
+  const iso = new Date(at).toISOString();
+  let ttl = `\n<${ownerUri}/time-span> a crm:E52_Time-Span ;\n`;
+  ttl += `  crm:P82a_begin_of_the_begin "${iso}"^^xsd:dateTime ;\n`;
+  ttl += `  crm:P82b_end_of_the_end "${iso}"^^xsd:dateTime .\n`;
   return ttl;
 }
 
@@ -588,6 +600,11 @@ function buildMediaConnections(item: MediaItem, target: string): string {
 // 書誌・典拠・メディアの各接続に対して crm:E13 ノードを生成する。
 // 既存データでは addedBy/addedAt が書誌等に存在しないため、
 // アノテーションの creator/createdAt を暫定的に適用する。
+//
+// 向き: E13 は「P140 を主語、P141 を目的語とするトリプルを、P177 の型で付与した」と読む。
+// 直接トリプルの主語・目的語と一致させること。
+//   書誌・メディア: <リソース> prop <アノテーション/マニフェスト>  → P140 = リソース、P141 = 対象
+//   典拠・タグ    : <アノテーション/マニフェスト> prop <リソース>  → P140 = 対象、P141 = リソース
 // ------------------------------------------------------------------
 
 function buildE13ForBib(
@@ -606,13 +623,14 @@ function buildE13ForBib(
   return types.map((prop, i) => {
     const eventUri = `${eventBase}/bib-${item.id}-${i}`;
     let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment ;\n`;
-    ttl += `  crm:P140_assigned_attribute_to <${annotationUri}> ;\n`;
-    ttl += `  crm:P141_assigned <${resourceUri}> ;\n`;
+    ttl += `  crm:P140_assigned_attribute_to <${resourceUri}> ;\n`;
+    ttl += `  crm:P141_assigned <${annotationUri}> ;\n`;
     ttl += `  crm:P177_assigned_property_of_type ${prop}`;
     if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-    if (at) ttl += ` ;\n  crm:P4_has_time-span "${new Date(at).toISOString()}"^^xsd:dateTime`;
+    if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
     if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
     ttl += ' .\n';
+    if (at) ttl += buildTimeSpan(eventUri, at);
     return ttl;
   }).join('');
 }
@@ -635,9 +653,10 @@ function buildE13ForAuthority(
     ttl += `  crm:P141_assigned <${item.uri}> ;\n`;
     ttl += `  crm:P177_assigned_property_of_type ${prop}`;
     if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-    if (at) ttl += ` ;\n  crm:P4_has_time-span "${new Date(at).toISOString()}"^^xsd:dateTime`;
+    if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
     if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
     ttl += ' .\n';
+    if (at) ttl += buildTimeSpan(eventUri, at);
     return ttl;
   }).join('');
 }
@@ -657,13 +676,14 @@ function buildE13ForMedia(
   return types.map((prop, i) => {
     const eventUri = `${eventBase}/media-${item.id}-${i}`;
     let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment ;\n`;
-    ttl += `  crm:P140_assigned_attribute_to <${annotationUri}> ;\n`;
-    ttl += `  crm:P141_assigned <${resourceUri}> ;\n`;
+    ttl += `  crm:P140_assigned_attribute_to <${resourceUri}> ;\n`;
+    ttl += `  crm:P141_assigned <${annotationUri}> ;\n`;
     ttl += `  crm:P177_assigned_property_of_type ${prop}`;
     if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-    if (at) ttl += ` ;\n  crm:P4_has_time-span "${new Date(at).toISOString()}"^^xsd:dateTime`;
+    if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
     if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
     ttl += ' .\n';
+    if (at) ttl += buildTimeSpan(eventUri, at);
     return ttl;
   }).join('');
 }
@@ -690,8 +710,9 @@ function buildE13ForTag(
   ttl += `  crm:P141_assigned <${tagUri}> ;\n`;
   ttl += '  crm:P177_assigned_property_of_type :has_tag';
   if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-  if (at) ttl += ` ;\n  crm:P4_has_time-span "${new Date(at).toISOString()}"^^xsd:dateTime`;
+  if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
   if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${escapeLiteral(item.addedComment)}"`;
   ttl += ' .\n';
+  if (at) ttl += buildTimeSpan(eventUri, at);
   return ttl;
 }

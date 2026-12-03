@@ -112,8 +112,12 @@ write を editor 以上に揃えてあるのは、タグを付与できる権限
   crm:P141_assigned <.../tag/身分/武士> ;
   crm:P177_assigned_property_of_type :has_tag ;
   crm:P14_carried_out_by <urn:uid:...> ;
-  crm:P4_has_time-span "..."^^xsd:dateTime ;
+  crm:P4_has_time-span <.../annotation/a1/event/tag-0/time-span> ;
   crm:P3_has_note "帯刀と髷の形状から判断" .
+
+<.../annotation/a1/event/tag-0/time-span> a crm:E52_Time-Span ;
+  crm:P82a_begin_of_the_begin "..."^^xsd:dateTime ;
+  crm:P82b_end_of_the_end "..."^^xsd:dateTime .
 ```
 
 - URI は `{manifestBase}/tag/{key}/{value}`（各セグメントは `encodeURIComponent`）
