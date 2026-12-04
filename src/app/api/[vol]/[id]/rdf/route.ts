@@ -142,15 +142,27 @@ export async function GET(
     metaBase.location = d.location;
   }
   if (objectLevelDocs.length > 0 || objectMetadataDoc.exists) {
-    const mergedMedia = objectLevelDocs.flatMap((d) => (d as Record<string, unknown>).media as ObjectMetadata['media'] ?? []);
-    const mergedWikidata = objectLevelDocs.flatMap((d) => (d as Record<string, unknown>).wikidata as ObjectMetadata['wikidata'] ?? []);
-    const mergedBibliography = objectLevelDocs.flatMap((d) => (d as Record<string, unknown>).bibliography as ObjectMetadata['bibliography'] ?? []);
+    // 各リソースにマージ元のアノテーション ID を付ける（E13 の P17 で紐づけの文脈を示すため）
+    const mergeFrom = <K extends 'media' | 'wikidata' | 'bibliography'>(key: K) =>
+      objectLevelDocs.flatMap((d) =>
+        (((d as Record<string, unknown>)[key] as ObjectMetadata[K] | undefined) ?? [])
+          .map((item) => ({ ...item, sourceAnnotationId: d.id }))
+      ) as ObjectMetadata[K];
     objectMetadata = {
       manifest_url: manifestId,
-      media: mergedMedia,
-      wikidata: mergedWikidata,
-      bibliography: mergedBibliography,
+      media: mergeFrom('media'),
+      wikidata: mergeFrom('wikidata'),
+      bibliography: mergeFrom('bibliography'),
       location: metaBase.location,
+      objectAnnotations: objectLevelDocs.map((d) => {
+        const data = d as Record<string, unknown>;
+        return {
+          id: d.id,
+          creator: data.creator as string | undefined,
+          createdAt: data.createdAt as number | undefined,
+          researchProjectId: data.researchProjectId as string | undefined,
+        };
+      }),
     };
   }
 

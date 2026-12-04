@@ -77,7 +77,15 @@ public/ontology/relation-hierarchy.json  # 関係性プロパティ階層
 
 各リソース紐づけは独立した付与行為として記録：`addedBy` / `addedAt` / `addedComment`。RDF では `crm:E13_Attribute_Assignment` として記述。
 
-書誌の E13 は、資料–文献接続の上位モデル（SLC、`inscription_ref/ontology/slc_core.ttl`）の `slc:LinkAssertion` としても出力する。P140 / `slc:assignedTo` = 書誌、P141 / `slc:assigned` = アノテーションの対象（領域 `oa:SpecificResource`、領域がなければキャンバス／マニフェスト）。`slc:mode slc:FromReferenced`、`slc:carriedOutBy`（`slc:HumanAgent`）、`slc:assertedAt` を併記。直接トリプル `<書誌> :transcribes <アノテーション>` は近道として残す。
+- **資料側の端はアノテーションの対象**（`oa:hasTarget` の先 = 領域 `oa:SpecificResource`、領域がなければキャンバス／マニフェスト。オブジェクト単位はマニフェスト）。アノテーション自体ではない。直接トリプルと E13 の主語・目的語は一致させる：
+  - 書誌・メディア: `<リソース> prop <対象>`（P140 = リソース、P141 = 対象）
+  - 典拠: `<対象> prop <典拠>`（P140 = 対象、P141 = 典拠）
+  - タグのみ例外: `<アノテーション> :has_tag <タグ>`（アノテーションの分類のため）
+- **どのアノテーションの中で紐づけたか**は `crm:P17_was_motivated_by <アノテーション>` で記す。アノテーション（D29、持続的なもの）と付与行為（E13、出来事）は CRM 上排他なので同一ノードにはしない
+- `relationTypes` 未設定の旧データも P177 = `crm:P67_refers_to` で E13 を出力する（P17 を失わないため）
+- オブジェクト単位のリソースは RDF API で複数のオブジェクトアノテーションからマージされる。各リソースに `sourceAnnotationId` を付け、`ObjectMetadata.objectAnnotations` から最小限の `oa:Annotation` ノードを出力して P17 の先とする
+
+書誌の E13 は、資料–文献接続の上位モデル（SLC、`inscription_ref/ontology/slc_core.ttl`）の `slc:LinkAssertion` としても出力する。P140 / `slc:assignedTo` = 書誌、P141 / `slc:assigned` = 対象。`slc:mode slc:FromReferenced`、`slc:carriedOutBy`（`slc:HumanAgent`）、`slc:assertedAt` を併記。
 
 ### アノテーション間関係
 
@@ -140,7 +148,8 @@ TEI XML と領域ノードのリンク管理。詳細: [docs/textual-editor.md](
 - `oa:SpecificResource` ≈ `crmdig:D35_Area`
 - `prov:wasAttributedTo` + `prov:generatedAtTime` でアノテーション作成情報
 - D30 Annotation Event は不採用（prov-O で代替）
-- E13 Attribute Assignment でリソース紐づけの来歴
+- E13 Attribute Assignment でリソース紐づけの来歴（`P17_was_motivated_by` で紐づけたアノテーションを指す）
+- 書誌・典拠・メディアの直接トリプルはアノテーションではなく対象（領域／キャンバス／マニフェスト）に付く
 - 本文 Markdown から `cito:cites` / `cito:discusses` を自動抽出（CiTO）
 
 ---

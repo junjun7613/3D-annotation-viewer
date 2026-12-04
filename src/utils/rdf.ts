@@ -253,7 +253,7 @@ export function buildTurtle(
     ps.push(`  rdfs:label "${escapeLiteral(p.name)}"`);
     ps.push(`  schema:name "${escapeLiteral(p.name)}"`);
     if (p.description) ps.push(`  schema:description "${escapeLiteral(p.description)}"`);
-    ps.push(`  :visibility "${p.visibility}"`);
+    ps.push(`  :visibility "${escapeLiteral(p.visibility)}"`);
     if (p.createdAt) {
       ps.push(`  prov:generatedAtTime "${new Date(p.createdAt).toISOString()}"^^xsd:dateTime`);
       ps.push(`  dcterms:created "${new Date(p.createdAt).toISOString()}"^^xsd:dateTime`);
@@ -272,8 +272,8 @@ export function buildTurtle(
     });
     // media・bibliography は各リソース側を主語にするため manifestProps には追加しない
     if (objectMetadata.location) {
-      manifestProps.push(`  geo:lat "${objectMetadata.location.lat}"`);
-      manifestProps.push(`  geo:long "${objectMetadata.location.lng}"`);
+      manifestProps.push(`  geo:lat "${escapeLiteral(String(objectMetadata.location.lat))}"`);
+      manifestProps.push(`  geo:long "${escapeLiteral(String(objectMetadata.location.lng))}"`);
     }
 
     if (manifestProps.length > 0) {
@@ -290,10 +290,10 @@ export function buildTurtle(
       const ps: string[] = [];
       ps.push(`  crm:P2_has_type ${authorityType}`);
       if (item.entityType) ps.push(`  a ${item.entityType}`);
-      ps.push(`  rdfs:label "${item.label}"`);
+      ps.push(`  rdfs:label "${escapeLiteral(item.label)}"`);
       if (item.lat && item.lng) {
-        ps.push(`  geo:lat "${item.lat}"`);
-        ps.push(`  geo:long "${item.lng}"`);
+        ps.push(`  geo:lat "${escapeLiteral(String(item.lat))}"`);
+        ps.push(`  geo:long "${escapeLiteral(String(item.lng))}"`);
       }
       if (item.thumbnail) ps.push(`  foaf:depiction <${item.thumbnail}>`);
       if (item.wikipedia) ps.push(`  rdfs:seeAlso <${item.wikipedia}>`);
@@ -304,39 +304,61 @@ export function buildTurtle(
     const eventBase = `${manifestBase}/event`;
     const objCreator = objectMetadata.lastUpdatedBy;
     const objCreatedAt = objectMetadata.updatedAt;
+    const objectAnnotations = objectMetadata.objectAnnotations ?? [];
+
+    // オブジェクトレベルアノテーション（リソース紐づけの文脈。E13 の P17 が指す先）
+    objectAnnotations.forEach((oa) => {
+      const ps: string[] = [`  oa:hasTarget <${manifestId}>`];
+      if (oa.creator) ps.push(`  prov:wasAttributedTo <urn:uid:${oa.creator}>`);
+      if (oa.createdAt) ps.push(`  prov:generatedAtTime "${new Date(oa.createdAt).toISOString()}"^^xsd:dateTime`);
+      if (oa.researchProjectId) ps.push(`  :fromProject <urn:project:${oa.researchProjectId}>`);
+      ttl += `\n<${annoBase}/${oa.id}> a oa:Annotation ;\n`;
+      ps.forEach((line, i) => { ttl += line + (i < ps.length - 1 ? ' ;\n' : ' .\n'); });
+    });
+
+    // オブジェクト単位のリソースは複数のオブジェクトアノテーションからマージされている。
+    // 元のアノテーションが分かれば、その作成者・日時をフォールバックにし、E13 を P17 でそこへつなぐ。
+    const objCtx = (item: object): E13Context => {
+      const sourceId = (item as { sourceAnnotationId?: string }).sourceAnnotationId;
+      const src = objectAnnotations.find((a) => a.id === sourceId);
+      if (!src) return { by: objCreator, at: objCreatedAt, eventBase };
+      return {
+        by: src.creator ?? objCreator,
+        at: src.createdAt ?? objCreatedAt,
+        eventBase: `${annoBase}/${src.id}/event`,
+        contextUri: `${annoBase}/${src.id}`,
+      };
+    };
+
+    // Object authority の付与来歴
+    (objectMetadata.wikidata ?? []).forEach((item) => {
+      ttl += buildE13ForAuthority(item, manifestId, objCtx(item));
+    });
 
     // Object media（メディアが主語）
     (objectMetadata.media ?? []).forEach((item: MediaItem) => {
       const mediaUri = `${mediaBase}/object-${item.id}`;
       ttl += `\n<${mediaUri}> a ${mediaClass(item.type)} ;\n`;
       ttl += buildMediaConnections(item, `<${manifestId}>`);
-      ttl += `  schema:description "${item.caption}"`;
+      ttl += `  schema:description "${escapeLiteral(item.caption)}"`;
       if (item.type === 'iiif' && item.manifestUrl) {
         ttl += ` ;\n  :iiifManifest <${item.manifestUrl}>`;
         if (item.canvasId) ttl += ` ;\n  :iiifCanvas <${item.canvasId}>`;
       }
       if (item.type === 'sketchfab' && item.manifestUrl) {
         ttl += ` ;\n  :sketchfabUrl <${item.manifestUrl}>`;
-        if (item.canvasId) ttl += ` ;\n  :sketchfabModelId "${item.canvasId}"`;
+        if (item.canvasId) ttl += ` ;\n  :sketchfabModelId "${escapeLiteral(item.canvasId)}"`;
       }
       ttl += ' .\n';
-      ttl += buildE13ForMedia(item, manifestId, mediaUri, objCreator, objCreatedAt, eventBase);
+      ttl += buildE13ForMedia(item, manifestId, mediaUri, objCtx(item));
     });
 
     // Object bibliography（文書が主語）
     (objectMetadata.bibliography ?? []).forEach((item: BibliographyItem) => {
       const roleType = item.roleType ?? ':PrimarySource';
       const bibUri = `${bibBase}/object-${item.id}`;
-      ttl += `\n<${bibUri}> a crm:E31_Document, ${roleType} ;\n`;
-      const bibProps = buildBibProps(item);
-      const connTriples = buildBibConnections(item, `<${manifestId}>`);
-      if (bibProps || connTriples) {
-        if (connTriples) ttl += connTriples;
-        if (bibProps) ttl += bibProps;
-      } else {
-        ttl += `  crm:P67_refers_to <${manifestId}> .\n`;
-      }
-      ttl += buildE13ForBib(item, manifestId, bibUri, objCreator, objCreatedAt, eventBase);
+      ttl += buildBibNode(bibUri, roleType, item, manifestId);
+      ttl += buildE13ForBib(item, manifestId, bibUri, objCtx(item));
     });
   }
 
@@ -349,12 +371,12 @@ export function buildTurtle(
         bibliography: ann.bibliography,
         wikidata: ann.wikidata,
         media: ann.media,
-      }).replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
+      });
 
       ttl += `\n<${annoBase}/${ann.id}> a oa:Annotation ;\n`;
       const ps: string[] = [];
-      ps.push(`  rdfs:label "${ann.data?.body?.label ?? ''}"`);
-      ps.push(`  schema:description "${html}"`);
+      ps.push(`  rdfs:label "${escapeLiteral(ann.data?.body?.label ?? '')}"`);
+      ps.push(`  schema:description "${escapeLiteral(html)}"`);
 
       // 本文中の Linked Resource 参照を CiTO で表現
       const refs = extractResourceRefs(markdown);
@@ -375,14 +397,13 @@ export function buildTurtle(
           ps.push(`  cito:discusses <${target}>`);
         });
 
-      // regionId があれば oa:SpecificResource を経由、なければ従来通り直接参照
+      // regionId があれば oa:SpecificResource を経由、なければ従来通り直接参照。
+      // 書誌・典拠・メディアの直接トリプルと E13 もこの対象を指す（アノテーション自体ではない）。
       const regionId = (ann as unknown as Record<string, unknown>).regionId as string | undefined;
-      if (regionId) {
-        ps.push(`  oa:hasTarget <${annoBase}/region/${regionId}>`);
-      } else {
-        const target = ann.target_canvas ? `<${ann.target_canvas}>` : `<${ann.target_manifest}>`;
-        ps.push(`  oa:hasTarget ${target}`);
-      }
+      const targetUri = regionId
+        ? `${annoBase}/region/${regionId}`
+        : (ann.target_canvas || ann.target_manifest);
+      ps.push(`  oa:hasTarget <${targetUri}>`);
       if (ann.creator) ps.push(`  prov:wasAttributedTo <urn:uid:${ann.creator}>`);
       if (ann.createdAt) {
         const iso = new Date(ann.createdAt).toISOString();
@@ -392,10 +413,8 @@ export function buildTurtle(
       if (ann.researchProjectId) {
         ps.push(`  :fromProject <urn:project:${ann.researchProjectId}>`);
       }
-      (ann.wikidata as WikidataItem[] ?? []).forEach((item) => {
-        buildAuthorityConnections(item, `<${item.uri}>`).forEach((p) => ps.push(p));
-      });
-      // media・bibliography はリソース側を主語にするため annotation triple には追加しない
+      // 書誌・典拠・メディアの直接トリプルはアノテーションではなく対象（targetUri）に付けるため、
+      // annotation triple には追加しない。アノテーションとの結び付きは E13 の P17 で表す。
 
       if (ps.length > 0) {
         ps.forEach((p, i) => { ttl += p + (i < ps.length - 1 ? ' ;\n' : ' .\n'); });
@@ -415,30 +434,45 @@ export function buildTurtle(
           const selectorUri = `${regionUri}/selector`;
           ttl += `  oa:hasSelector <${selectorUri}> .\n`;
           ttl += `\n<${selectorUri}> a oa:FragmentSelector ;\n`;
-          ttl += `  rdf:value "${JSON.stringify(selector).replace(/"/g, '\\"')}" .\n`;
+          ttl += `  rdf:value "${escapeLiteral(JSON.stringify(selector))}" .\n`;
         } else {
           ttl += `  oa:hasSource ${source} .\n`;
         }
       }
 
       const annEventBase = `${annoBase}/${ann.id}/event`;
+      const annCtx: E13Context = {
+        by: ann.creator,
+        at: ann.createdAt,
+        eventBase: annEventBase,
+        contextUri: `${annoBase}/${ann.id}`,
+      };
+
+      // Annotation authority（対象が主語）
+      const authConns = (ann.wikidata as WikidataItem[] ?? []).flatMap((item) =>
+        buildAuthorityConnections(item, `<${item.uri}>`)
+      );
+      if (authConns.length > 0) {
+        ttl += `\n<${targetUri}>\n`;
+        authConns.forEach((p, i) => { ttl += p + (i < authConns.length - 1 ? ' ;\n' : ' .\n'); });
+      }
 
       // Annotation media（メディアが主語）
       (ann.media as MediaItem[] ?? []).forEach((item) => {
         const mediaUri = `${mediaBase}/${item.id}`;
         ttl += `\n<${mediaUri}> a ${mediaClass(item.type)} ;\n`;
-        ttl += buildMediaConnections(item, `<${annoBase}/${ann.id}>`);
-        ttl += `  schema:description "${item.caption}"`;
+        ttl += buildMediaConnections(item, `<${targetUri}>`);
+        ttl += `  schema:description "${escapeLiteral(item.caption)}"`;
         if (item.type === 'iiif' && item.manifestUrl) {
           ttl += ` ;\n  :iiifManifest <${item.manifestUrl}>`;
           if (item.canvasId) ttl += ` ;\n  :iiifCanvas <${item.canvasId}>`;
         }
         if (item.type === 'sketchfab' && item.manifestUrl) {
           ttl += ` ;\n  :sketchfabUrl <${item.manifestUrl}>`;
-          if (item.canvasId) ttl += ` ;\n  :sketchfabModelId "${item.canvasId}"`;
+          if (item.canvasId) ttl += ` ;\n  :sketchfabModelId "${escapeLiteral(item.canvasId)}"`;
         }
         ttl += ' .\n';
-        ttl += buildE13ForMedia(item, `${annoBase}/${ann.id}`, mediaUri, ann.creator, ann.createdAt, annEventBase);
+        ttl += buildE13ForMedia(item, targetUri, mediaUri, annCtx);
       });
 
       // Annotation Wikidata entity descriptions
@@ -447,36 +481,24 @@ export function buildTurtle(
         const ps: string[] = [];
         ps.push(`  crm:P2_has_type ${authorityType}`);
         if (item.entityType) ps.push(`  a ${item.entityType}`);
-        ps.push(`  rdfs:label "${item.label}"`);
+        ps.push(`  rdfs:label "${escapeLiteral(item.label)}"`);
         if (item.lat && item.lng) {
-          ps.push(`  geo:lat "${item.lat}"`);
-          ps.push(`  geo:long "${item.lng}"`);
+          ps.push(`  geo:lat "${escapeLiteral(String(item.lat))}"`);
+          ps.push(`  geo:long "${escapeLiteral(String(item.lng))}"`);
         }
         if (item.thumbnail) ps.push(`  foaf:depiction <${item.thumbnail}>`);
         if (item.wikipedia) ps.push(`  rdfs:seeAlso <${item.wikipedia}>`);
         ttl += `\n<${item.uri}>\n`;
         ps.forEach((p, i) => { ttl += p + (i < ps.length - 1 ? ' ;\n' : ' .\n'); });
-        ttl += buildE13ForAuthority(item, `${annoBase}/${ann.id}`, ann.creator, ann.createdAt, annEventBase);
+        ttl += buildE13ForAuthority(item, targetUri, annCtx);
       });
 
       // Annotation bibliography（文書が主語）
       (ann.bibliography as BibliographyItem[] ?? []).forEach((item) => {
         const roleType = item.roleType ?? ':PrimarySource';
         const bibUri = `${bibBase}/${item.id}`;
-        ttl += `\n<${bibUri}> a crm:E31_Document, ${roleType} ;\n`;
-        const bibProps = buildBibProps(item);
-        const connTriples = buildBibConnections(item, `<${annoBase}/${ann.id}>`);
-        if (bibProps || connTriples) {
-          if (connTriples) ttl += connTriples;
-          if (bibProps) ttl += bibProps;
-        } else {
-          ttl += `  crm:P67_refers_to <${annoBase}/${ann.id}> .\n`;
-        }
-        // 参照される側 = アノテーションの対象（領域。領域がなければキャンバス／マニフェスト）
-        const referencedUri = regionId
-          ? `${annoBase}/region/${regionId}`
-          : (ann.target_canvas || ann.target_manifest);
-        ttl += buildE13ForBib(item, referencedUri, bibUri, ann.creator, ann.createdAt, annEventBase);
+        ttl += buildBibNode(bibUri, roleType, item, targetUri);
+        ttl += buildE13ForBib(item, targetUri, bibUri, annCtx);
       });
 
       // タグ（key:value の軽量分類）
@@ -518,7 +540,7 @@ export function buildTurtle(
             ttl += `  rdf:object <${annoBase}/${rel.annotationId}>`;
             if (rel.createdBy) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${rel.createdBy}>`;
             if (rel.createdAt) ttl += ` ;\n  crm:P4_has_time-span <${stmtUri}/time-span>`;
-            if (rel.comment) ttl += ` ;\n  crm:P3_has_note "${rel.comment.replace(/"/g, '\\"')}"`;
+            if (rel.comment) ttl += ` ;\n  crm:P3_has_note "${escapeLiteral(rel.comment)}"`;
             ttl += ' .\n';
             if (rel.createdAt) ttl += buildTimeSpan(stmtUri, rel.createdAt);
           }
@@ -544,7 +566,7 @@ function buildTimeSpan(ownerUri: string, at: number): string {
 
 // Turtle リテラルの最低限のエスケープ（バックスラッシュ・ダブルクォート・改行）
 function escapeLiteral(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
+  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r\n|\r|\n/g, ' ');
 }
 
 function mediaClass(type: string): string {
@@ -554,31 +576,36 @@ function mediaClass(type: string): string {
   return ':IIIFManifest';
 }
 
-function buildBibProps(item: BibliographyItem): string {
-  const ps: string[] = [];
-  if (item.author) ps.push(`  dc:creator "${item.author}"`);
-  if (item.title) ps.push(`  dc:title "${item.title}"`);
-  if (item.year) ps.push(`  dc:date "${item.year}"`);
-  if (item.containerTitle) ps.push(`  dcterms:isPartOf "${item.containerTitle}"`);
-  if (item.volume) ps.push(`  bibo:volume "${item.volume}"`);
-  if (item.issue) ps.push(`  bibo:issue "${item.issue}"`);
-  if (item.pages) ps.push(`  bibo:pages "${item.pages}"`);
-  if (item.publisher) ps.push(`  dc:publisher "${item.publisher}"`);
-  if (item.doi) ps.push(`  bibo:doi "${item.doi}"`);
-  if (item.page) ps.push(`  schema:url <${item.page}>`);
-  if (item.pdf) ps.push(`  schema:contentUrl <${item.pdf}>`);
-  let out = '';
-  ps.forEach((p, i) => { out += p + (i === ps.length - 1 ? ' .\n' : ' ;\n'); });
-  return out;
+// 書誌ノード（接続トリプル + 書誌事項）を1文で出力する。
+// 接続は旧データでも P67 で必ず1行以上あるので、書誌事項が空でも文は正しく閉じる。
+function buildBibNode(bibUri: string, roleType: string, item: BibliographyItem, targetUri: string): string {
+  const lines = [...buildBibConnections(item, `<${targetUri}>`), ...buildBibProps(item)];
+  return `\n<${bibUri}> a crm:E31_Document, ${roleType} ;\n` + lines.join(' ;\n') + ' .\n';
 }
 
-// relationTypes を接続プロパティとして出力（後方互換: 未設定時は crm:P67_refers_to）
-function buildBibConnections(item: BibliographyItem, target: string): string {
+function buildBibProps(item: BibliographyItem): string[] {
+  const ps: string[] = [];
+  if (item.author) ps.push(`  dc:creator "${escapeLiteral(item.author)}"`);
+  if (item.title) ps.push(`  dc:title "${escapeLiteral(item.title)}"`);
+  if (item.year) ps.push(`  dc:date "${escapeLiteral(String(item.year))}"`);
+  if (item.containerTitle) ps.push(`  dcterms:isPartOf "${escapeLiteral(item.containerTitle)}"`);
+  if (item.volume) ps.push(`  bibo:volume "${escapeLiteral(String(item.volume))}"`);
+  if (item.issue) ps.push(`  bibo:issue "${escapeLiteral(String(item.issue))}"`);
+  if (item.pages) ps.push(`  bibo:pages "${escapeLiteral(String(item.pages))}"`);
+  if (item.publisher) ps.push(`  dc:publisher "${escapeLiteral(item.publisher)}"`);
+  if (item.doi) ps.push(`  bibo:doi "${escapeLiteral(item.doi)}"`);
+  if (item.page) ps.push(`  schema:url <${item.page}>`);
+  if (item.pdf) ps.push(`  schema:contentUrl <${item.pdf}>`);
+  return ps;
+}
+
+// relationTypes を接続プロパティの行として返す（後方互換: 未設定時は crm:P67_refers_to）
+function buildBibConnections(item: BibliographyItem, target: string): string[] {
   const types = item.relationTypes;
   if (!types || types.length === 0) {
-    return `  crm:P67_refers_to ${target} ;\n`;
+    return [`  crm:P67_refers_to ${target}`];
   }
-  return types.map((t) => `  ${t} ${target} ;\n`).join('');
+  return types.map((t) => `  ${t} ${target}`);
 }
 
 // authority relationTypes を接続プロパティの文字列配列として返す（後方互換: 未設定時は crm:P67_refers_to）
@@ -607,12 +634,16 @@ function buildMediaConnections(item: MediaItem, target: string): string {
 // 既存データでは addedBy/addedAt が書誌等に存在しないため、
 // アノテーションの creator/createdAt を暫定的に適用する。
 //
-// 向き: E13 は「P140 を主語、P141 を目的語とするトリプルを、P177 の型で付与した」と読む。
-//   書誌    : P140 = 書誌、P141 = 参照される資料（アノテーションの対象 = 領域、なければキャンバス／
-//             マニフェスト。オブジェクト単位ならマニフェスト）。直接トリプル <書誌> prop <アノテーション>
-//             はアノテーションを経由する便宜上の近道で、E13 は oa:hasTarget の先の資料そのものを指す。
-//   メディア: <リソース> prop <アノテーション/マニフェスト>  → P140 = リソース、P141 = 対象
-//   典拠・タグ: <アノテーション/マニフェスト> prop <リソース>  → P140 = 対象、P141 = リソース
+// 向き: E13 は「P140 を主語、P141 を目的語とするトリプルを、P177 の型で付与した」と読み、
+// 直接トリプルと主語・目的語を一致させる。資料側の端は常にアノテーションの対象
+// （oa:hasTarget の先 = 領域、なければキャンバス／マニフェスト。オブジェクト単位ならマニフェスト）で、
+// アノテーション自体ではない。
+//   書誌・メディア: <リソース> prop <対象>  → P140 = リソース、P141 = 対象
+//   典拠          : <対象> prop <リソース>  → P140 = 対象、P141 = リソース
+//   タグ          : <アノテーション> :has_tag <タグ>（タグはアノテーションの分類なので例外）
+//
+// どのアノテーションの中で紐づけたかは crm:P17_was_motivated_by <アノテーション> で記す。
+// アノテーション（D29、持続的なもの）と付与行為（E13、出来事）は CRM 上で別物なので、同一ノードにはしない。
 //
 // 書誌の接続は、資料–文献接続の上位モデル（SLC）の接続言明としても記述する
 // （inscription_ref/ontology/slc_core.ttl・slc_chao_profile.ttl）:
@@ -621,92 +652,95 @@ function buildMediaConnections(item: MediaItem, target: string): string {
 //   slc:mode slc:FromReferenced（資料を起点に文献を結ぶ作業）。
 // ------------------------------------------------------------------
 
+// relationTypes 未設定の旧データは直接トリプルが crm:P67_refers_to になるので、E13 もその型で出す
+// （E13 がないとどのアノテーションで紐づけたか（P17）が失われるため）
+function relationTypesOrDefault(types: string[] | undefined): string[] {
+  return types && types.length > 0 ? types : ['crm:P67_refers_to'];
+}
+
+interface E13Context {
+  /** リソースに addedBy がないときの付与者（アノテーションの作成者） */
+  by?: string;
+  /** リソースに addedAt がないときの付与日時（アノテーションの作成日時） */
+  at?: number;
+  /** 付与行為 URI の基底 */
+  eventBase: string;
+  /** 紐づけが行われたアノテーションの URI（P17 の値）。不明なら省略 */
+  contextUri?: string;
+}
+
+// E13 の共通部分（付与者・時間・文脈・コメント）を出力し、文を閉じて E52 ノードを付ける
+function e13Tail(eventUri: string, by: string | undefined, at: number | undefined, contextUri: string | undefined, comment: string | undefined): string {
+  let ttl = '';
+  if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
+  if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
+  if (contextUri) ttl += ` ;\n  crm:P17_was_motivated_by <${contextUri}>`;
+  if (comment) ttl += ` ;\n  crm:P3_has_note "${escapeLiteral(comment)}"`;
+  ttl += ' .\n';
+  if (at) ttl += buildTimeSpan(eventUri, at);
+  return ttl;
+}
+
 function buildE13ForBib(
   item: BibliographyItem,
-  referencedUri: string,
+  targetUri: string,
   resourceUri: string,
-  fallbackCreator: string | undefined,
-  fallbackCreatedAt: number | undefined,
-  eventBase: string
+  ctx: E13Context
 ): string {
-  const types = item.relationTypes;
-  if (!types || types.length === 0) return '';
+  const types = relationTypesOrDefault(item.relationTypes);
   // リソース自身の addedBy/addedAt を優先、なければアノテーションの値にフォールバック
-  const by = item.addedBy ?? fallbackCreator;
-  const at = item.addedAt ?? fallbackCreatedAt;
+  const by = item.addedBy ?? ctx.by;
+  const at = item.addedAt ?? ctx.at;
   return types.map((prop, i) => {
-    const eventUri = `${eventBase}/bib-${item.id}-${i}`;
+    const eventUri = `${ctx.eventBase}/bib-${item.id}-${i}`;
     let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment, slc:LinkAssertion ;\n`;
     ttl += `  crm:P140_assigned_attribute_to <${resourceUri}> ;\n`;
-    ttl += `  crm:P141_assigned <${referencedUri}> ;\n`;
+    ttl += `  crm:P141_assigned <${targetUri}> ;\n`;
     ttl += `  crm:P177_assigned_property_of_type ${prop} ;\n`;
     ttl += `  slc:assignedTo <${resourceUri}> ;\n`;
-    ttl += `  slc:assigned <${referencedUri}> ;\n`;
+    ttl += `  slc:assigned <${targetUri}> ;\n`;
     ttl += `  slc:relation ${prop} ;\n`;
     ttl += '  slc:mode slc:FromReferenced';
-    if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}> ;\n  slc:carriedOutBy <urn:uid:${by}>`;
-    if (at) {
-      ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
-      ttl += ` ;\n  slc:assertedAt "${new Date(at).toISOString()}"^^xsd:dateTime`;
-    }
-    if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
-    ttl += ' .\n';
-    if (by) ttl += `<urn:uid:${by}> a slc:HumanAgent .\n`;
-    if (at) ttl += buildTimeSpan(eventUri, at);
-    return ttl;
-  }).join('');
+    if (by) ttl += ` ;\n  slc:carriedOutBy <urn:uid:${by}>`;
+    if (at) ttl += ` ;\n  slc:assertedAt "${new Date(at).toISOString()}"^^xsd:dateTime`;
+    return ttl + e13Tail(eventUri, by, at, ctx.contextUri, item.addedComment);
+  }).join('') + (by ? `<urn:uid:${by}> a slc:HumanAgent .\n` : '');
 }
 
 function buildE13ForAuthority(
   item: WikidataItem,
-  annotationUri: string,
-  fallbackCreator: string | undefined,
-  fallbackCreatedAt: number | undefined,
-  eventBase: string
+  targetUri: string,
+  ctx: E13Context
 ): string {
-  const types = item.relationTypes;
-  if (!types || types.length === 0) return '';
-  const by = item.addedBy ?? fallbackCreator;
-  const at = item.addedAt ?? fallbackCreatedAt;
+  const types = relationTypesOrDefault(item.relationTypes);
+  const by = item.addedBy ?? ctx.by;
+  const at = item.addedAt ?? ctx.at;
   return types.map((prop, i) => {
-    const eventUri = `${eventBase}/auth-${encodeURIComponent(item.uri.split('/').pop() ?? item.uri)}-${i}`;
+    const eventUri = `${ctx.eventBase}/auth-${encodeURIComponent(item.uri.split('/').pop() ?? item.uri)}-${i}`;
     let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment ;\n`;
-    ttl += `  crm:P140_assigned_attribute_to <${annotationUri}> ;\n`;
+    ttl += `  crm:P140_assigned_attribute_to <${targetUri}> ;\n`;
     ttl += `  crm:P141_assigned <${item.uri}> ;\n`;
     ttl += `  crm:P177_assigned_property_of_type ${prop}`;
-    if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-    if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
-    if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
-    ttl += ' .\n';
-    if (at) ttl += buildTimeSpan(eventUri, at);
-    return ttl;
+    return ttl + e13Tail(eventUri, by, at, ctx.contextUri, item.addedComment);
   }).join('');
 }
 
 function buildE13ForMedia(
   item: MediaItem,
-  annotationUri: string,
+  targetUri: string,
   resourceUri: string,
-  fallbackCreator: string | undefined,
-  fallbackCreatedAt: number | undefined,
-  eventBase: string
+  ctx: E13Context
 ): string {
-  const types = item.relationTypes;
-  if (!types || types.length === 0) return '';
-  const by = item.addedBy ?? fallbackCreator;
-  const at = item.addedAt ?? fallbackCreatedAt;
+  const types = relationTypesOrDefault(item.relationTypes);
+  const by = item.addedBy ?? ctx.by;
+  const at = item.addedAt ?? ctx.at;
   return types.map((prop, i) => {
-    const eventUri = `${eventBase}/media-${item.id}-${i}`;
+    const eventUri = `${ctx.eventBase}/media-${item.id}-${i}`;
     let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment ;\n`;
     ttl += `  crm:P140_assigned_attribute_to <${resourceUri}> ;\n`;
-    ttl += `  crm:P141_assigned <${annotationUri}> ;\n`;
+    ttl += `  crm:P141_assigned <${targetUri}> ;\n`;
     ttl += `  crm:P177_assigned_property_of_type ${prop}`;
-    if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-    if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
-    if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
-    ttl += ' .\n';
-    if (at) ttl += buildTimeSpan(eventUri, at);
-    return ttl;
+    return ttl + e13Tail(eventUri, by, at, ctx.contextUri, item.addedComment);
   }).join('');
 }
 

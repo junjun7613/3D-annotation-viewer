@@ -426,4 +426,16 @@ export interface ObjectMetadata {
   tei_original?: string;
   tei_sourcedoc?: string;
   tei_element_mappings?: TeiElementMappingMap;
+  /**
+   * RDF 出力専用: media / wikidata / bibliography のマージ元になったオブジェクトレベルアノテーション。
+   * 各リソースは sourceAnnotationId でここを指し、E13 の P17（どのアノテーションで紐づけたか）に使う。
+   */
+  objectAnnotations?: ObjectAnnotationRef[];
+}
+
+export interface ObjectAnnotationRef {
+  id: string;
+  creator?: string;
+  createdAt?: number;
+  researchProjectId?: string;
 }
