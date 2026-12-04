@@ -77,6 +77,8 @@ public/ontology/relation-hierarchy.json  # 関係性プロパティ階層
 
 各リソース紐づけは独立した付与行為として記録：`addedBy` / `addedAt` / `addedComment`。RDF では `crm:E13_Attribute_Assignment` として記述。
 
+書誌の E13 は、資料–文献接続の上位モデル（SLC、`inscription_ref/ontology/slc_core.ttl`）の `slc:LinkAssertion` としても出力する。P140 / `slc:assignedTo` = 書誌、P141 / `slc:assigned` = アノテーションの対象（領域 `oa:SpecificResource`、領域がなければキャンバス／マニフェスト）。`slc:mode slc:FromReferenced`、`slc:carriedOutBy`（`slc:HumanAgent`）、`slc:assertedAt` を併記。直接トリプル `<書誌> :transcribes <アノテーション>` は近道として残す。
+
 ### アノテーション間関係
 
 同一領域ノードのアノテーション間：`supports` / `challenges` / `supplements`（`oa:motivatedBy` の下位）。`rdf:Statement` リフィケーションで付与者・日時・コメントを記述。

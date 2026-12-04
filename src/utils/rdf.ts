@@ -17,7 +17,9 @@ const PREFIXES =
   '@prefix bibo: <http://purl.org/ontology/bibo/> .\n' +
   '@prefix dcterms: <http://purl.org/dc/terms/> .\n' +
   '@prefix cito: <http://purl.org/spar/cito/> .\n' +
-  '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n';
+  '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n' +
+  // 資料–文献接続の上位モデル（inscription_ref と共有）。書誌の接続を slc:LinkAssertion としても記述する。
+  '@prefix slc: <https://example.org/source-literature-link/ns#> .\n';
 
 const VOCAB_DEFINITIONS =
   '\n# ============================================================\n' +
@@ -407,7 +409,7 @@ export function buildTurtle(
         const source = ann.target_canvas ? `<${ann.target_canvas}>` : `<${ann.target_manifest}>`;
         const sel = (ann as unknown as Record<string, unknown>).data as { target?: { selector?: Record<string, unknown> } } | undefined;
         const selector = sel?.target?.selector;
-        ttl += `\n<${regionUri}> a oa:SpecificResource ;\n`;
+        ttl += `\n<${regionUri}> a oa:SpecificResource, :TargetRegion ;\n`;
         ttl += `  oa:hasSource ${source} ;\n`;
         if (selector) {
           const selectorUri = `${regionUri}/selector`;
@@ -470,7 +472,11 @@ export function buildTurtle(
         } else {
           ttl += `  crm:P67_refers_to <${annoBase}/${ann.id}> .\n`;
         }
-        ttl += buildE13ForBib(item, `${annoBase}/${ann.id}`, bibUri, ann.creator, ann.createdAt, annEventBase);
+        // 参照される側 = アノテーションの対象（領域。領域がなければキャンバス／マニフェスト）
+        const referencedUri = regionId
+          ? `${annoBase}/region/${regionId}`
+          : (ann.target_canvas || ann.target_manifest);
+        ttl += buildE13ForBib(item, referencedUri, bibUri, ann.creator, ann.createdAt, annEventBase);
       });
 
       // タグ（key:value の軽量分類）
@@ -602,14 +608,22 @@ function buildMediaConnections(item: MediaItem, target: string): string {
 // アノテーションの creator/createdAt を暫定的に適用する。
 //
 // 向き: E13 は「P140 を主語、P141 を目的語とするトリプルを、P177 の型で付与した」と読む。
-// 直接トリプルの主語・目的語と一致させること。
-//   書誌・メディア: <リソース> prop <アノテーション/マニフェスト>  → P140 = リソース、P141 = 対象
-//   典拠・タグ    : <アノテーション/マニフェスト> prop <リソース>  → P140 = 対象、P141 = リソース
+//   書誌    : P140 = 書誌、P141 = 参照される資料（アノテーションの対象 = 領域、なければキャンバス／
+//             マニフェスト。オブジェクト単位ならマニフェスト）。直接トリプル <書誌> prop <アノテーション>
+//             はアノテーションを経由する便宜上の近道で、E13 は oa:hasTarget の先の資料そのものを指す。
+//   メディア: <リソース> prop <アノテーション/マニフェスト>  → P140 = リソース、P141 = 対象
+//   典拠・タグ: <アノテーション/マニフェスト> prop <リソース>  → P140 = 対象、P141 = リソース
+//
+// 書誌の接続は、資料–文献接続の上位モデル（SLC）の接続言明としても記述する
+// （inscription_ref/ontology/slc_core.ttl・slc_chao_profile.ttl）:
+//   slc:assignedTo（⊑ P140）= 書誌（参照する側）、slc:assigned（⊑ P141）= 資料（参照される側）、
+//   slc:relation（⊑ P177）、slc:carriedOutBy（⊑ P14、slc:HumanAgent）、slc:assertedAt、
+//   slc:mode slc:FromReferenced（資料を起点に文献を結ぶ作業）。
 // ------------------------------------------------------------------
 
 function buildE13ForBib(
   item: BibliographyItem,
-  annotationUri: string,
+  referencedUri: string,
   resourceUri: string,
   fallbackCreator: string | undefined,
   fallbackCreatedAt: number | undefined,
@@ -622,14 +636,22 @@ function buildE13ForBib(
   const at = item.addedAt ?? fallbackCreatedAt;
   return types.map((prop, i) => {
     const eventUri = `${eventBase}/bib-${item.id}-${i}`;
-    let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment ;\n`;
+    let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment, slc:LinkAssertion ;\n`;
     ttl += `  crm:P140_assigned_attribute_to <${resourceUri}> ;\n`;
-    ttl += `  crm:P141_assigned <${annotationUri}> ;\n`;
-    ttl += `  crm:P177_assigned_property_of_type ${prop}`;
-    if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}>`;
-    if (at) ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
+    ttl += `  crm:P141_assigned <${referencedUri}> ;\n`;
+    ttl += `  crm:P177_assigned_property_of_type ${prop} ;\n`;
+    ttl += `  slc:assignedTo <${resourceUri}> ;\n`;
+    ttl += `  slc:assigned <${referencedUri}> ;\n`;
+    ttl += `  slc:relation ${prop} ;\n`;
+    ttl += '  slc:mode slc:FromReferenced';
+    if (by) ttl += ` ;\n  crm:P14_carried_out_by <urn:uid:${by}> ;\n  slc:carriedOutBy <urn:uid:${by}>`;
+    if (at) {
+      ttl += ` ;\n  crm:P4_has_time-span <${eventUri}/time-span>`;
+      ttl += ` ;\n  slc:assertedAt "${new Date(at).toISOString()}"^^xsd:dateTime`;
+    }
     if (item.addedComment) ttl += ` ;\n  crm:P3_has_note "${item.addedComment.replace(/"/g, '\\"')}"`;
     ttl += ' .\n';
+    if (by) ttl += `<urn:uid:${by}> a slc:HumanAgent .\n`;
     if (at) ttl += buildTimeSpan(eventUri, at);
     return ttl;
   }).join('');
