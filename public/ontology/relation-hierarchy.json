@@ -383,9 +383,9 @@
               "label": "illustrates_typology",
               "desc": "対象理解のための類型学的・分類学的基盤を提供するメディア。",
               "examples": [
-                "型式分類図 ──provides_typology──▶ 土器A",
-                "様式分類図 ──provides_typology──▶ 仏像B",
-                "碑形分類図 ──provides_typology──▶ 石碑C"
+                "型式分類図 ──illustrates_typology──▶ 土器A",
+                "様式分類図 ──illustrates_typology──▶ 仏像B",
+                "碑形分類図 ──illustrates_typology──▶ 石碑C"
               ]
             }
           ]
