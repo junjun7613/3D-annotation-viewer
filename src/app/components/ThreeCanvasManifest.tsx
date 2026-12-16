@@ -21,6 +21,18 @@ import { infoPanelAtom, regionPanelAtom } from '@/app/atoms/infoPanelAtom';
 
 // uuidをインポート
 import { v4 as uuidv4 } from 'uuid';
+import { buildDrapedPolygonGeometry } from '@/utils/drapePolygon';
+
+// ポリゴン領域のマテリアル。表面に沿わせたジオメトリでも残る微小な食い込みを
+// polygonOffset で手前に寄せる
+const polygonMaterialParams = {
+  side: THREE.DoubleSide,
+  transparent: true,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2,
+} as const;
 
 
 interface ThreeCanvasProps {
@@ -479,6 +491,14 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         console.log('Model loaded successfully:', model);
         scene.add(model);
         modelRef.current = model;
+        // モデルより先に読み込まれた領域ポリゴンを表面に沿わせ直す
+        polygonsRef.current.forEach((p) => {
+          const verts = p.userData?.vertices as THREE.Vector3[] | undefined;
+          if (!verts || p.userData.draped) return;
+          p.geometry.dispose();
+          p.geometry = buildDrapedPolygonGeometry(verts, model);
+          p.userData.draped = true;
+        });
         setIsProgressVisible(false);
       };
 
@@ -600,23 +620,19 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
                   for (let i = 0; i < coordinates.length; i += 3) {
                     vertices.push(new THREE.Vector3(Number(coordinates[i]), Number(coordinates[i + 1]), Number(coordinates[i + 2])));
                   }
-                  const geometry = new THREE.BufferGeometry();
-                  const verticesArray = new Float32Array(vertices.length * 3);
-                  vertices.forEach((v, i) => { verticesArray[i * 3] = v.x; verticesArray[i * 3 + 1] = v.y; verticesArray[i * 3 + 2] = v.z; });
-                  geometry.setAttribute('position', new THREE.BufferAttribute(verticesArray, 3));
-                  const indices: number[] = [];
-                  for (let i = 1; i < vertices.length - 1; i++) indices.push(0, i, i + 1);
-                  geometry.setIndex(indices);
+                  // モデル表面の凹凸に沿わせた表示用ジオメトリ（保存データは頂点のまま）
+                  const geometry = buildDrapedPolygonGeometry(vertices, modelRef.current);
                   const material = new THREE.MeshBasicMaterial({
+                    ...polygonMaterialParams,
                     color: polygonColorRef.current,
-                    side: THREE.DoubleSide,
-                    transparent: true,
                     opacity: polygonOpacityRef.current,
                   });
                   const polygon = new THREE.Mesh(geometry, material);
                   polygon.userData = {
                     regionId: region.id,
                     camPos: sel.camPos,
+                    vertices,
+                    draped: !!modelRef.current,
                   };
                   scene.add(polygon);
                   polygons.push(polygon);
@@ -842,38 +858,28 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
               if (annotationModeRef.current && polygonVertices.current.length >= 3) {
                 // 最低3点以上でポリゴンを作成
-                const geometry = new THREE.BufferGeometry();
-                const vertices = new Float32Array(polygonVertices.current.length * 3);
-                for (let i = 0; i < polygonVertices.current.length; i++) {
-                  vertices[i * 3] = polygonVertices.current[i].x;
-                  vertices[i * 3 + 1] = polygonVertices.current[i].y;
-                  vertices[i * 3 + 2] = polygonVertices.current[i].z;
-                }
-                geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+                // 保存用: クリックした頂点そのもの（PolygonZSelector の元データ）
+                const clicked = polygonVertices.current.map((p) => p.clone());
+                const vertices = new Float32Array(clicked.length * 3);
+                clicked.forEach((p, i) => {
+                  vertices[i * 3] = p.x;
+                  vertices[i * 3 + 1] = p.y;
+                  vertices[i * 3 + 2] = p.z;
+                });
 
-                // 三角形分割: Ear clipping algorithm (簡易版)
-                const indices: number[] = [];
-                const n = polygonVertices.current.length;
-
-                // 凸ポリゴンの場合の簡易三角形分割
-                for (let i = 1; i < n - 1; i++) {
-                  indices.push(0, i, i + 1);
-                }
-                geometry.setIndex(indices);
-
+                // 表示用: モデル表面の凹凸に沿わせたジオメトリ
+                const geometry = buildDrapedPolygonGeometry(clicked, modelRef.current);
                 const material = new THREE.MeshBasicMaterial({
+                  ...polygonMaterialParams,
                   color: 0xff0000,
-                  side: THREE.DoubleSide,
-                  transparent: true,
                   opacity: 0.2,
                 });
                 const polygon = new THREE.Mesh(geometry, material);
                 // 描画中の暫定ポリゴン。polygonColor/Opacity 更新の対象外として識別
-                polygon.userData = { ...(polygon.userData || {}), transient: true };
+                polygon.userData = { ...(polygon.userData || {}), transient: true, vertices: clicked };
                 scene.add(polygon);
                 polygonRef.current = polygon;
-                polygonArea.current = polygon.geometry.attributes.position
-                  .array as Float32Array;
+                polygonArea.current = vertices;
                 polygonsRef.current.push(polygon);
 
                 // 最後の頂点の位置でアノテーション入力を表示
