@@ -24,11 +24,15 @@ interface Props {
   canDelete?: boolean;
   /** 削除ボタン押下時のハンドラ。呼び出し側で確認ダイアログ・実削除・panel クローズを行う */
   onDeleteRegion?: () => void;
+  /** クリック位置に重なっていた領域の候補（2 件以上のときだけ切り替え UI を出す） */
+  overlapping?: { regionId: string; label: string; count: number }[];
+  /** 重なり候補から別の領域を選んだとき */
+  onSwitchRegion?: (regionId: string) => void;
 }
 
 export default function RegionAnnotationList({
   regionId, annotations, onSelect, onAddNew, onAddRelation, existingRelations = {}, currentProjectId = null,
-  canDelete = false, onDeleteRegion,
+  canDelete = false, onDeleteRegion, overlapping, onSwitchRegion,
 }: Props) {
   const [relatingFrom, setRelatingFrom] = useState<string | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<AnnotationRelationType>('supports');
@@ -73,6 +77,35 @@ export default function RegionAnnotationList({
           </button>
         </div>
       </div>
+
+      {/* 重なっている領域の切り替え */}
+      {overlapping && overlapping.length > 1 && onSwitchRegion && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs text-[var(--text-secondary)]">
+            この位置には {overlapping.length} 個の領域が重なっています
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {overlapping.map((o, i) => {
+              const active = o.regionId === regionId;
+              return (
+                <button
+                  key={o.regionId}
+                  type="button"
+                  onClick={() => { if (!active) onSwitchRegion(o.regionId); }}
+                  title={o.regionId}
+                  className={`max-w-[14rem] truncate px-2.5 py-1 text-xs rounded-full border transition-colors ${
+                    active
+                      ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                      : 'border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--secondary-bg)]'
+                  }`}
+                >
+                  {i + 1}. {o.label}{o.count > 1 ? ` 他${o.count - 1}件` : ''}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* 関係付け中の案内 */}
       {relatingFrom && (

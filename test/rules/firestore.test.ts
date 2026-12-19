@@ -13,8 +13,8 @@
  * テスト観点（Phase 2 リリース判定の最低限）:
  *   - projects: メンバーのみ read、owner のみ update/delete
  *   - members:  owner のみ add/update、本人 or owner のみ delete
- *   - test:     editor+ のみ create / update / delete、public プロジェクトは read 可
- *   - regions:  座標 immutable、creator のみ delete
+ *   - test:     editor+ のみ create / update（共同編集）、delete は作成者か owner、public プロジェクトは read 可
+ *   - regions:  座標 immutable、creator か作成プロジェクトの owner のみ delete
  *   - manifest_metadata: ログインユーザーは write 可
  */
 
@@ -159,10 +159,30 @@ async function main() {
     );
 
     console.log('— test update / delete —');
-    await assertSucceeds(updateDoc(doc(editorDb, 'test/ann-p1'), { creator: 'editor-uid' }));
-    await assertFails(updateDoc(doc(strangerDb, 'test/ann-p1'), { creator: 'x' }));
+    await assertSucceeds(updateDoc(doc(editorDb, 'test/ann-p1'), { 'data.body.value': 'edited' }));
+    // 共同編集: 同プロジェクトの editor 以上なら作成者（editor-uid）でなくても編集できる
+    await assertSucceeds(updateDoc(doc(ownerDb, 'test/ann-p1'), { 'data.body.value': 'co-edited' }));
+    await assertFails(updateDoc(doc(viewerDb2, 'test/ann-p1'), { 'data.body.value': 'no' }));
+    await assertFails(updateDoc(doc(strangerDb, 'test/ann-p1'), { 'data.body.value': 'no' }));
+    // 作成者・所属プロジェクトは書き換えられない（作成者本人でも）
+    await assertFails(updateDoc(doc(editorDb, 'test/ann-p1'), { creator: 'owner-uid' }));
+    await assertFails(updateDoc(doc(editorDb, 'test/ann-p1'), { researchProjectId: 'pub' }));
     // legacy (researchProjectId 無し) は creator のみ
-    await assertFails(updateDoc(doc(editorDb, 'test/ann-legacy'), { creator: 'editor-uid' }));
+    await assertFails(updateDoc(doc(editorDb, 'test/ann-legacy'), { 'data.body.value': 'no' }));
+
+    // owner は自プロジェクトの他人のアノテも削除できる
+    await assertFails(deleteDoc(doc(viewerDb, 'test/ann-p1')));
+    // editor は他人のアノテを削除できない（共同編集は update のみ）。自分のものは削除できる
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'test/ann-by-owner'), {
+        id: 'ann-by-owner', researchProjectId: 'p1', creator: 'owner-uid', target_manifest: 'urn:m',
+      })
+    );
+    await assertFails(deleteDoc(doc(editorDb, 'test/ann-by-owner')));
+    await assertSucceeds(deleteDoc(doc(editorDb, 'test/new-ann')));
+    await assertSucceeds(deleteDoc(doc(ownerDb, 'test/ann-p1')));
+    // legacy は owner でも不可
+    await assertFails(deleteDoc(doc(ownerDb, 'test/ann-legacy')));
 
     console.log('— test read —');
     // 注意: test の read は旧ルール（allow read: if true）との後方互換のため公開に据え置いている。
@@ -189,6 +209,31 @@ async function main() {
     // 削除は creator のみ
     await assertFails(deleteDoc(doc(strangerDb, 'regions/r1')));
     await assertSucceeds(deleteDoc(doc(editorDb, 'regions/r1')));
+    // 作成プロジェクトの owner は他人の領域も削除できる。editor / viewer / 非メンバーは不可
+    await assertSucceeds(
+      setDoc(doc(editorDb, 'regions/r2'), {
+        creator: 'editor-uid',
+        researchProjectId: 'p1',
+        createdAt: 0,
+        target_manifest: 'urn:m',
+        target_canvas: '',
+        selector: { type: '3DSelector', value: [0, 0, 0] },
+      })
+    );
+    await assertFails(deleteDoc(doc(viewerDb, 'regions/r2')));
+    await assertFails(deleteDoc(doc(strangerDb, 'regions/r2')));
+    await assertSucceeds(deleteDoc(doc(ownerDb, 'regions/r2')));
+    // researchProjectId のない旧データは owner でも不可
+    await assertSucceeds(
+      setDoc(doc(editorDb, 'regions/r3'), {
+        creator: 'editor-uid',
+        createdAt: 0,
+        target_manifest: 'urn:m',
+        target_canvas: '',
+        selector: { type: '3DSelector', value: [0, 0, 0] },
+      })
+    );
+    await assertFails(deleteDoc(doc(ownerDb, 'regions/r3')));
 
     console.log('— tagVocabulary —');
     // editor 以上は語彙を書ける（タグ付与権限と一致）

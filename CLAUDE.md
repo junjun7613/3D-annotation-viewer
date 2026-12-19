@@ -106,6 +106,16 @@ public/ontology/relation-hierarchy.json  # 関係性プロパティ階層
 - 矩形・ポリゴン・ダブルクリック → 領域ノード作成 → アノテーション入力
 - マーカークリック → 領域アノテーション一覧 → 選択 → 詳細
 - マーカー以外クリック → オブジェクトレベルアノテーション一覧 → 選択 → 詳細
+- 領域が重なっている位置のクリックは、その位置の全領域を `RegionPanelContent.overlapping` に入れ、領域一覧の上部で切り替えられる（2D は点の内外判定、3D はレイの当たりのうち見えている表面付近のもの）
+- ビューア左のアノテーション一覧（`AnnotationListDialog`）で選ぶと、詳細を開き、該当領域へ移動する（2D はキャンバスを切り替えてズーム、3D は領域の保存視点 `camPos` へカメラ移動）。共通処理は `src/lib/services/regionAnnotations.ts`
+
+### 3D ポリゴンの表示（表面への密着）
+
+頂点間を平面で張るとモデルの凹凸に隠れるため、表示用ジオメトリは `buildDrapedPolygonGeometry`（`src/utils/drapePolygon.ts`）で生成する：近似平面上で `ShapeUtils.triangulateShape`（凹多角形対応）→ 細分 → 各点を平面法線方向のモデル表面高さへ移動（三角形を平面に投影して求めるのでレイキャスト・BVH 不要）→ `SURFACE_LIFT` だけ浮かせる。マテリアルは `polygonOffset` + `depthWrite: false`。
+
+- **表示専用**。保存する `PolygonZSelector` はクリックした頂点のまま（`polygonArea` に表示用ジオメトリを入れないこと）
+- 元の頂点は `mesh.userData.vertices` に保持し、モデル読み込みが領域より遅れた場合は `onLoaded` で張り直す
+- 調整: `TARGET_SEGMENTS`（分割の細かさ）/ `SURFACE_LIFT`（浮かせ幅）
 
 ### アノテーション詳細パネル
 
@@ -170,14 +180,16 @@ annotation 本文は CommonMark + GFM の Markdown 文字列。`[label](#bib/<id
 - pid は `useCurrentProject` フック経由で URL クエリから取得 + Jotai atom にキャッシュ
 - 領域マーカーはプロジェクト横断で表示、領域クリック時のアノテ一覧は現プロジェクトのみ
 - pid なし / 編集権限なしは読み取り専用モード（バナー表示 + 新規作成抑制）
+- 編集権限（共同編集）: 自プロジェクトのアノテーションは、そのプロジェクトの editor 以上なら作成者でなくても編集できる（viewer・他プロジェクトは不可）。`researchProjectId` / `creator` はルールで不変。`researchProjectId` のない旧データは作成者のみ
+- 削除権限: アノテーションは作成者か、その `researchProjectId` のプロジェクトの owner。領域ノードは作成者か、領域の `researchProjectId`（作成時のプロジェクト）の owner。いずれも領域削除はアノテーション・TEI 参照が 0 件のときのみ
 
-Phase 1 / Phase 2 実装の経緯と未実施作業（ルールデプロイ）: [docs/projects-migration.md](docs/projects-migration.md)
+Phase 1 / Phase 2 実装の経緯: [docs/projects-migration.md](docs/projects-migration.md)
 
 ---
 
 ## Firestore セキュリティルール
 
-現在は旧ルール（creator ベース）が本番デプロイ済み。新ルール（プロジェクト所有モデル）は `firestore.rules.draft` に準備済み・未デプロイ。
+`firestore.rules`（プロジェクト所有モデル）が本番デプロイ済み（2026-12-19 時点）。旧 creator ベースのルールは `firestore.rules.legacy` にロールバック用として保管。
 
 詳細: [docs/firestore-rules.md](docs/firestore-rules.md)
 
@@ -192,7 +204,6 @@ Phase 1 / Phase 2 実装の経緯と未実施作業（ルールデプロイ）: 
 ## 未対応・課題
 
 - **Textual エディタのテキスト ↔ 領域リンクが動作しない**（保留中、詳細: [docs/textual-editor.md](docs/textual-editor.md)）
-- Phase 2 ルールデプロイ未実施（詳細: [docs/projects-migration.md](docs/projects-migration.md)）
 - SearchPanel の `associated_with` 単一化への追従
 - `depicts_object/person/place/event` の後方互換処理（旧データのみ）
 - `relevant_to_period/region` は型定義に残存（UI 削除済み）

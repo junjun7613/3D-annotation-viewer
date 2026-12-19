@@ -6,7 +6,7 @@ import db from '@/lib/firebase/firebase';
 
 /**
  * Manages the annotation list panel state: fetching annotations for a given manifest,
- * toggling the list open/closed, and tracking which annotation is focused.
+ * and toggling the list open/closed. Jumping to a selected annotation is up to the editor page.
  *
  * @param manifestUrl 対象マニフェスト URL
  * @param researchProjectId 現プロジェクト ID。null の場合は全件返す（読み取り専用ビュー用途）
@@ -19,7 +19,6 @@ export function useAnnotationList(
 ) {
   const [annotationList, setAnnotationList] = useState<{ id: string; title: string; createdAt: number }[]>([]);
   const [isAnnotationListOpen, setIsAnnotationListOpen] = useState(false);
-  const [focusAnnotationId, setFocusAnnotationId] = useState<string | null>(null);
 
   const handleAnnotationListOpen = useCallback(async () => {
     if (!manifestUrl) {
@@ -51,8 +50,6 @@ export function useAnnotationList(
     annotationList,
     isAnnotationListOpen,
     setIsAnnotationListOpen,
-    focusAnnotationId,
-    setFocusAnnotationId,
     handleAnnotationListOpen,
   };
 }

@@ -136,9 +136,29 @@ service cloud.firestore {
                     && request.resource.data.creator == request.auth.uid
                     && isEditor(request.resource.data.researchProjectId);
 
-      allow update, delete: if
-        // 新規データ: プロジェクト editor 以上
-        ('researchProjectId' in resource.data && isEditor(resource.data.researchProjectId))
+      // update — 新規データ: プロジェクト editor 以上なら作成者でなくても編集できる（共同編集）。
+      //   ただし所属プロジェクト（researchProjectId）と作成者（creator）は書き換えさせない
+      //   （他プロジェクトへの押し付け・作成者の詐称を防ぐ）
+      allow update: if
+        ('researchProjectId' in resource.data
+            && isEditor(resource.data.researchProjectId)
+            && request.resource.data.researchProjectId == resource.data.researchProjectId
+            && request.resource.data.get('creator', null) == resource.data.get('creator', null))
+        // 過渡期データ: 旧来通り creator のみ。creator は不変、researchProjectId を足すなら
+        //   そのプロジェクトの editor 以上であること
+        || (!('researchProjectId' in resource.data)
+            && isSignedIn()
+            && request.auth.uid == resource.data.creator
+            && request.resource.data.get('creator', null) == resource.data.get('creator', null)
+            && (!('researchProjectId' in request.resource.data)
+                || isEditor(request.resource.data.researchProjectId)));
+
+      // delete — 新規データ: 作成者（そのプロジェクトの editor 以上であること）か、プロジェクト owner
+      //   （owner はプロジェクト内の全アノテーションを削除できる。editor は他人のアノテを削除できない）
+      allow delete: if
+        ('researchProjectId' in resource.data
+            && ((isEditor(resource.data.researchProjectId) && request.auth.uid == resource.data.get('creator', null))
+                || isOwner(resource.data.researchProjectId)))
         // 過渡期データ: 旧来通り creator のみ
         || (!('researchProjectId' in resource.data)
             && isSignedIn()
@@ -155,8 +175,11 @@ service cloud.firestore {
                     && request.resource.data.creator == request.auth.uid;
       // 座標は immutable
       allow update: if false;
-      // 削除は creator のみ（アノテーション残存チェックはアプリ側で実施）
-      allow delete: if isSignedIn() && request.auth.uid == resource.data.creator;
+      // 削除は creator か、領域を作成したプロジェクト（researchProjectId）の owner
+      //   （アノテーション残存チェックはアプリ側で実施。researchProjectId のない旧データは creator のみ）
+      allow delete: if isSignedIn()
+                    && (request.auth.uid == resource.data.creator
+                        || ('researchProjectId' in resource.data && isOwner(resource.data.researchProjectId)));
     }
 
     // ============================================================

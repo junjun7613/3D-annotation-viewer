@@ -13,7 +13,7 @@ interface AnnotationListDialogProps {
   isOpen: boolean;
   onClose: () => void;
   annotations: AnnotationListItem[];
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string) => void;
 }
 
 const AnnotationListDialog: React.FC<AnnotationListDialogProps> = ({
@@ -37,8 +37,7 @@ const AnnotationListDialog: React.FC<AnnotationListDialogProps> = ({
                 key={annotation.id}
                 className="p-3 bg-[var(--background)] border border-[var(--border)] rounded-md hover:bg-[var(--secondary-bg)] cursor-pointer transition-colors"
                 onClick={() => {
-                  onSelect(null);
-                  setTimeout(() => onSelect(annotation.id), 0);
+                  onSelect(annotation.id);
                   onClose();
                 }}
               >

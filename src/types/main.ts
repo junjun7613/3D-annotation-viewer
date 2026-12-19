@@ -387,6 +387,8 @@ export interface InfoPanelContent {
 export interface RegionPanelContent {
   regionId: string;
   annotations: InfoPanelContent[];
+  /** クリック位置に複数の領域が重なっていた場合の候補（regionId を含む。切り替え UI 用） */
+  overlapping?: { regionId: string; label: string; count: number }[];
 }
 
 export interface Annotation3 {

@@ -16,6 +16,47 @@ export interface Annotation2D {
   points?: { x: number; y: number }[];
 }
 
+/** 正規化座標 (nx, ny) が領域の内側にあるか */
+const containsPoint = (a: Annotation2D, nx: number, ny: number): boolean => {
+  if (a.kind === 'rect' && a.x != null && a.y != null && a.width != null && a.height != null) {
+    return nx >= a.x && nx <= a.x + a.width && ny >= a.y && ny <= a.y + a.height;
+  }
+  if (a.kind === 'polygon' && a.points && a.points.length >= 3) {
+    // ray casting
+    let inside = false;
+    const pts = a.points;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+      if ((yi > ny) !== (yj > ny) && nx < ((xj - xi) * (ny - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  return false;
+};
+
+/** 正規化座標での外接矩形 */
+const boundsOf = (a: Annotation2D): { x: number; y: number; w: number; h: number } | null => {
+  if (a.kind === 'rect' && a.x != null && a.y != null && a.width != null && a.height != null) {
+    return { x: a.x, y: a.y, w: a.width, h: a.height };
+  }
+  if (a.kind === 'polygon' && a.points && a.points.length) {
+    const xs = a.points.map((p) => p.x);
+    const ys = a.points.map((p) => p.y);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
+  return null;
+};
+
+/** 正規化座標での面積（重なり候補を小さい順に並べるため） */
+const areaOf = (a: Annotation2D): number => {
+  if (a.kind === 'rect') return (a.width ?? 0) * (a.height ?? 0);
+  const pts = a.points ?? [];
+  let sum = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) sum += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y);
+  return Math.abs(sum / 2);
+};
+
 /**
  * One selectable image body of a canvas whose painting body is a `Choice`
  * (IIIF Cookbook recipe 0033) — e.g. the same subject shot under VL / IR / UVF.
@@ -140,7 +181,13 @@ interface TwoDCanvasProps {
   onCompareSplitChange?: (split: number) => void;
   onRectAnnotation?: (x: number, y: number, width: number, height: number, canvasId: string) => void;
   onPolygonAnnotation?: (points: { x: number; y: number }[], canvasId: string) => void;
-  onAnnotationClick?: (id: string) => void;
+  /**
+   * 領域クリック時。id はクリックした領域、overlappingIds はその位置に重なっている
+   * 全領域（id を先頭に、残りは面積の小さい順）。
+   */
+  onAnnotationClick?: (id: string, overlappingIds: string[]) => void;
+  /** 指定領域が見えるようにビューポートを移動する。nonce を変えるたびに実行 */
+  flyToRegion?: { regionId: string; canvasId?: string | null; nonce: number } | null;
   onObjectClick?: () => void;
   onCanvasesLoaded?: (canvases: CanvasInfo[]) => void;
 }
@@ -163,6 +210,7 @@ export default function TwoDCanvas({
   onRectAnnotation,
   onPolygonAnnotation,
   onAnnotationClick,
+  flyToRegion = null,
   onObjectClick,
   onCanvasesLoaded,
 }: TwoDCanvasProps) {
@@ -170,6 +218,40 @@ export default function TwoDCanvas({
   const osdContainerRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const canvasIdRef = useRef<string>('');
+  /** 画像の読み込みが完了したキャンバスの ID（canvasIdRef は open 開始時点で切り替わる） */
+  const loadedCanvasIdRef = useRef<string>('');
+  const annotationsRef = useRef(annotations);
+  useEffect(() => { annotationsRef.current = annotations; }, [annotations]);
+  const pendingFlyRef = useRef<{ regionId: string; canvasId?: string | null } | null>(null);
+
+  // 保留中の fly-to を、画像と領域データが揃っていれば実行する
+  const tryFly = useCallback(() => {
+    const viewer = viewerRef.current;
+    const req = pendingFlyRef.current;
+    if (!viewer || !req || !viewer.world.getItemCount()) return;
+    if (req.canvasId && req.canvasId !== loadedCanvasIdRef.current) return;
+    const anno = annotationsRef.current.find((a) => a.id === req.regionId);
+    const b = anno ? boundsOf(anno) : null;
+    if (!b) return;
+    pendingFlyRef.current = null;
+    const imgSize = viewer.world.getItemAt(0).getContentSize();
+    // 領域の周囲に余白を取る（小さすぎる領域は最低サイズまで広げる）
+    const w = Math.max(b.w, 0.05), h = Math.max(b.h, 0.05);
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    const rect = viewer.viewport.imageToViewportRectangle(
+      (cx - w) * imgSize.x, (cy - h) * imgSize.y, 2 * w * imgSize.x, 2 * h * imgSize.y,
+    );
+    viewer.viewport.fitBounds(rect);
+  }, []);
+
+  useEffect(() => {
+    if (!flyToRegion) return;
+    pendingFlyRef.current = { regionId: flyToRegion.regionId, canvasId: flyToRegion.canvasId };
+    tryFly();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flyToRegion?.nonce, tryFly]);
+
+  useEffect(() => { tryFly(); }, [annotations, tryFly]);
 
   // Compare (B) side
   const rootRef = useRef<HTMLDivElement>(null);
@@ -414,7 +496,12 @@ export default function TwoDCanvas({
     const openCanvas = (canvas: any, choiceIndex = 0, preserveView = false) => {
       if (!canvas || !viewerRef.current) return;
       const viewer = viewerRef.current;
-      canvasIdRef.current = canvas.id || canvas['@id'] || '';
+      const canvasId = canvas.id || canvas['@id'] || '';
+      canvasIdRef.current = canvasId;
+      viewer.addOnceHandler('open', () => {
+        loadedCanvasIdRef.current = canvasId;
+        tryFly();
+      });
 
       const bounds = preserveView && viewer.world.getItemCount()
         ? viewer.viewport.getBounds()
@@ -489,7 +576,7 @@ export default function TwoDCanvas({
       } catch { /* ignore */ }
     };
     loadManifest();
-  }, [manifestUrl, currentCanvasIndex, currentChoiceIndex]);
+  }, [manifestUrl, currentCanvasIndex, currentChoiceIndex, tryFly]);
 
   // --- Compare: viewer B ---------------------------------------------------
 
@@ -721,6 +808,20 @@ export default function TwoDCanvas({
     overlayRef.current.innerHTML = '';
     if (!annotationsVisible || !viewer.world.getItemCount()) return;
 
+    // クリック位置に重なっている全領域を求めて通知する
+    const handleClick = (e: MouseEvent, clickedId: string) => {
+      e.stopPropagation();
+      const r = overlayRef.current?.getBoundingClientRect();
+      const norm = r ? toNorm(viewer, new OpenSeadragon.Point(e.clientX - r.left, e.clientY - r.top)) : null;
+      const others = norm
+        ? annotations
+            .filter((a) => a.id !== clickedId && containsPoint(a, norm.nx, norm.ny))
+            .sort((a, b) => areaOf(a) - areaOf(b))
+            .map((a) => a.id)
+        : [];
+      onAnnotationClick?.(clickedId, [clickedId, ...others]);
+    };
+
     annotations.forEach((anno) => {
       const isFocused = anno.id === focusAnnotationId;
       const color = isFocused ? '#2563eb' : '#3b82f6';
@@ -739,7 +840,7 @@ export default function TwoDCanvas({
           'border-radius:2px', 'cursor:pointer', 'pointer-events:all', 'box-sizing:border-box',
         ].join(';');
         el.title = anno.label;
-        el.addEventListener('click', (e) => { e.stopPropagation(); onAnnotationClick?.(anno.id); });
+        el.addEventListener('click', (e) => handleClick(e, anno.id));
         overlayRef.current?.appendChild(el);
 
       } else if (anno.kind === 'polygon' && anno.points && anno.points.length >= 3) {
@@ -757,12 +858,12 @@ export default function TwoDCanvas({
         poly.setAttribute('stroke-width', '2');
         poly.style.pointerEvents = 'all';
         poly.style.cursor = 'pointer';
-        poly.addEventListener('click', (e) => { e.stopPropagation(); onAnnotationClick?.(anno.id); });
+        poly.addEventListener('click', (e) => handleClick(e, anno.id));
         svg.appendChild(poly);
         overlayRef.current?.appendChild(svg);
       }
     });
-  }, [annotations, annotationsVisible, focusAnnotationId, onAnnotationClick, toPixel]);
+  }, [annotations, annotationsVisible, focusAnnotationId, onAnnotationClick, toPixel, toNorm]);
 
   useEffect(() => {
     if (!viewerRef.current) return;

@@ -30,7 +30,7 @@ import { renderMarkdown } from '@/utils/markdown';
 import { v4 as uuidv4 } from 'uuid';
 
 import db from '@/lib/firebase/firebase';
-import { deleteDoc, doc, getDoc, getDocs, query, where, updateDoc, collection, addDoc, onSnapshot } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, getDocs, updateDoc, collection, addDoc, onSnapshot } from 'firebase/firestore';
 import { createWikidataItem } from '@/lib/services/wikidata';
 import { objectAnnotationService } from '@/lib/services/objectMetadata';
 import { deleteRegionIfUnused } from '@/lib/services/regions';
@@ -57,6 +57,8 @@ import {
   TagDialog,
 } from '@/app/components/dialogs';
 import RegionAnnotationList from '@/app/components/RegionAnnotationList';
+import { canManageProject } from '@/lib/services/projects';
+import { buildRegionPanel, fetchAnnotationTarget } from '@/lib/services/regionAnnotations';
 import { panelHeadingClass } from '@/app/components/panelStyles';
 
 // Display modes offered when the canvas has a Choice body. `single` is the
@@ -160,7 +162,7 @@ const Home: NextPage = () => {
     setCanvases([]);
     setCurrentCanvasIndex(0);
   }, [manifestUrl]);
-  const { projectId, canEdit: projectCanEdit, project: currentProject } = useCurrentProject();
+  const { projectId, canEdit: projectCanEdit, project: currentProject, role: projectRole } = useCurrentProject();
   const [showAllProjects, setShowAllProjects] = useAtom(showAllProjectsAtom);
   const [infoPanelContent] = useAtom(infoPanelAtom);
   const [regionPanelContent, setRegionPanelContent] = useAtom(regionPanelAtom);
@@ -174,18 +176,30 @@ const Home: NextPage = () => {
     annotationList,
     isAnnotationListOpen,
     setIsAnnotationListOpen,
-    focusAnnotationId,
-    setFocusAnnotationId,
     handleAnnotationListOpen,
   } = useAnnotationList(manifestUrl, projectId, showAllProjects);
+  // ビューア上で強調する領域と、ビューポート移動の要求
+  const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
+  const [flyToRegion, setFlyToRegion] = useState<{ regionId: string; canvasId?: string | null; nonce: number } | null>(null);
 
   // 現在開いているアノテが他プロジェクトのものか
   const isForeignAnnotation =
     !!infoPanelContent?.researchProjectId &&
     !!projectId &&
     infoPanelContent.researchProjectId !== projectId;
+  const isAnnotationCreator = infoPanelContent?.creator === user?.uid;
+  // 編集権限（共同編集）：プロジェクトに編集権限があり、かつ自プロジェクトのアノテなら作成者でなくても編集できる。
+  // researchProjectId のない旧データは Firestore ルール上 creator のみ
   const annotationCanEdit =
-    projectCanEdit && !isForeignAnnotation && infoPanelContent?.creator === user?.uid;
+    projectCanEdit &&
+    !isForeignAnnotation &&
+    (infoPanelContent?.researchProjectId ? infoPanelContent.researchProjectId === projectId : isAnnotationCreator);
+  // 削除権限：作成者か、プロジェクト owner（自プロジェクトの全アノテーション）。editor は他人のアノテを削除しない
+  // （researchProjectId のない旧データは Firestore ルール上 creator のみ）
+  const isProjectOwner = canManageProject(projectRole ?? null);
+  const annotationCanDelete =
+    (projectCanEdit && !isForeignAnnotation && isAnnotationCreator) ||
+    (isProjectOwner && !!projectId && infoPanelContent?.researchProjectId === projectId);
 
   // infoPanelContentという連想配列を作成
 
@@ -318,6 +332,29 @@ const Home: NextPage = () => {
   const setInfoPanel = useSetAtom(infoPanelAtom);
   const setRegionPanel = useSetAtom(regionPanelAtom);
 
+  // アノテーション一覧から選んだアノテーションへ移動：キャンバスを切り替え、領域へズームし、詳細を開く
+  const jumpToAnnotation = async (annotationId: string) => {
+    const t = await fetchAnnotationTarget(annotationId);
+    if (!t) return;
+    setRegionPanel(null);
+    setObjectAnnotationPanelOpen(false);
+    setInfoPanel(t.panel);
+    setActiveRegionId(t.regionId);
+    const idx = t.canvasId ? canvases.findIndex((c) => c.id === t.canvasId) : -1;
+    if (idx >= 0 && idx !== currentCanvasIndex) setCurrentCanvasIndex(idx);
+    if (t.regionId) {
+      setFlyToRegion({ regionId: t.regionId, canvasId: idx >= 0 ? t.canvasId : null, nonce: Date.now() });
+    }
+  };
+
+  // 重なっている領域の切り替え
+  const switchRegion = async (regionId: string) => {
+    if (!regionPanelContent?.overlapping) return;
+    const ids = regionPanelContent.overlapping.map((o) => o.regionId);
+    setRegionPanel(await buildRegionPanel(ids, projectId, showAllProjects, regionId));
+    setActiveRegionId(regionId);
+  };
+
   // showAllProjects を OFF にしたら、他プロジェクトのアノテを開いていれば自動で閉じる
   useEffect(() => {
     if (!showAllProjects && isForeignAnnotation) {
@@ -417,6 +454,8 @@ const Home: NextPage = () => {
     // 1. 領域ノードを regions コレクションに保存
     const regionDoc = await addDoc(collection(db, 'regions'), {
       creator: user?.uid || '',
+      // 作成したプロジェクト。そのプロジェクトの owner も領域を削除できる
+      researchProjectId: projectId,
       createdAt: Date.now(),
       target_manifest: manifestUrl,
       target_canvas: pendingAnnotation.canvasId,
@@ -1447,7 +1486,7 @@ const Home: NextPage = () => {
   */
 
   const deleteAnnotation = (id: string) => {
-    if (annotationCanEdit) {
+    if (annotationCanDelete) {
       const confirmed = confirm('Are you sure you want to delete this annotation?');
       if (confirmed) {
         //idのdocをfirebaseデータベースから削除
@@ -1455,7 +1494,7 @@ const Home: NextPage = () => {
         deleteDoc(doc(db, 'test', id));
       }
     } else {
-      alert('You are not the creator of this annotation.');
+      alert('このアノテーションを削除する権限がありません（作成者またはプロジェクト owner のみ）。');
     }
   };
 
@@ -2269,7 +2308,8 @@ const Home: NextPage = () => {
               annotations={annotations2D}
               annotationMode={projectCanEdit ? annotationMode : 'none'}
               annotationsVisible={annotationsVisible}
-              focusAnnotationId={focusAnnotationId}
+              focusAnnotationId={activeRegionId}
+              flyToRegion={flyToRegion}
               currentCanvasIndex={currentCanvasIndex}
               currentChoiceIndex={currentChoiceIndex}
               compareMode={compareMode}
@@ -2282,38 +2322,17 @@ const Home: NextPage = () => {
               onCanvasesLoaded={setCanvases}
               onRectAnnotation={handleRectAnnotation}
               onPolygonAnnotation={handlePolygonAnnotation2D}
-              onAnnotationClick={async (regionId) => {
+              onAnnotationClick={async (regionId, overlappingIds) => {
                 // id は regions のドキュメントID。showAll 時は全プロジェクトのアノテ、それ以外は現プロジェクトのみ。
-                const q2 = (!showAllProjects && projectId)
-                  ? query(
-                      collection(db, 'test'),
-                      where('regionId', '==', regionId),
-                      where('researchProjectId', '==', projectId)
-                    )
-                  : query(collection(db, 'test'), where('regionId', '==', regionId));
-                const snap = await getDocs(q2);
-                const anns = snap.docs.map((r) => {
-                  const a = r.data();
-                  return {
-                    id: r.id,
-                    creator: a.creator ?? '',
-                    createdAt: a.createdAt ?? undefined,
-                    researchProjectId: a.researchProjectId ?? undefined,
-                    title: a.data?.body?.label ?? '',
-                    description: a.data?.body?.value ?? '',
-                    media: a.media ?? [],
-                    wikidata: a.wikidata ?? [],
-                    bibliography: a.bibliography ?? [],
-                    tags: a.tags ?? [],
-                    relatedAnnotations: a.relatedAnnotations ?? [],
-                  };
-                });
-                setRegionPanel({ regionId, annotations: anns });
+                // 重なっている領域があれば切り替えられるよう候補ごと渡す。
+                setActiveRegionId(regionId);
+                setRegionPanel(await buildRegionPanel(overlappingIds, projectId, showAllProjects));
                 setInfoPanel(null);
               }}
               onObjectClick={() => {
                 setRegionPanel(null);
                 setInfoPanel(null);
+                setActiveRegionId(null);
                 setObjectAnnotationPanelOpen(true);
               }}
             />
@@ -2402,6 +2421,8 @@ const Home: NextPage = () => {
                 <RegionAnnotationList
                   regionId={regionPanelContent.regionId}
                   annotations={regionPanelContent.annotations}
+                  overlapping={regionPanelContent.overlapping}
+                  onSwitchRegion={switchRegion}
                   currentProjectId={projectId}
                   onSelect={(ann) => {
                     setRegionPanelContent(null);
@@ -2424,13 +2445,13 @@ const Home: NextPage = () => {
                     if (!user || !regionPanelContent) return;
                     const rid = regionPanelContent.regionId;
                     if (!window.confirm('この領域ノードを削除します。よろしいですか？')) return;
-                    const result = await deleteRegionIfUnused(rid, user.uid);
+                    const result = await deleteRegionIfUnused(rid, user.uid, isProjectOwner ? projectId : null);
                     if (result.ok) {
                       setRegionPanelContent(null);
                     } else {
                       const msg: Record<string, string> = {
                         not_found: '領域が見つかりませんでした（既に削除済みの可能性があります）。',
-                        forbidden: 'この領域の作成者のみが削除できます。',
+                        forbidden: 'この領域の作成者か、領域を作成したプロジェクトの owner のみが削除できます。',
                         annotations_remain: '関連するアノテーションが存在するため削除できません。',
                         tei_references_remain: 'TEI エディタでこの領域が参照されているため削除できません。',
                       };
@@ -3308,7 +3329,7 @@ const Home: NextPage = () => {
         isOpen={isAnnotationListOpen}
         onClose={() => setIsAnnotationListOpen(false)}
         annotations={annotationList}
-        onSelect={(id) => setFocusAnnotationId(id)}
+        onSelect={jumpToAnnotation}
       />
 
       <TitleEditDialog

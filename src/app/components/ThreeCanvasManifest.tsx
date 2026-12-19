@@ -15,13 +15,14 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { gsap } from 'gsap';
 
 import db from '@/lib/firebase/firebase';
-import { addDoc, collection, getDocs, query, where, onSnapshot } from 'firebase/firestore';
+import { addDoc, collection, getDocs, query, onSnapshot } from 'firebase/firestore';
 import { useSetAtom } from 'jotai';
 import { infoPanelAtom, regionPanelAtom } from '@/app/atoms/infoPanelAtom';
 
 // uuidをインポート
 import { v4 as uuidv4 } from 'uuid';
 import { buildDrapedPolygonGeometry } from '@/utils/drapePolygon';
+import { buildRegionPanel } from '@/lib/services/regionAnnotations';
 
 // ポリゴン領域のマテリアル。表面に沿わせたジオメトリでも残る微小な食い込みを
 // polygonOffset で手前に寄せる
@@ -45,8 +46,12 @@ interface ThreeCanvasProps {
   showAllProjects?: boolean;
   editable?: boolean;
   compactMarkers?: boolean;
-  focusAnnotationId?: string | null;
+  /** 強調表示する領域 */
   focusRegionId?: string | null;
+  /** 指定領域の保存視点へカメラを移動する。nonce を変えるたびに実行 */
+  flyToRegion?: { regionId: string; nonce: number } | null;
+  /** 領域マーカーをクリックして領域が選ばれたとき */
+  onRegionSelect?: (regionId: string) => void;
   /** ポリゴンアノテーションの色（CSS color string） */
   polygonColor?: string;
   /** ポリゴンアノテーションの不透明度（0.0〜1.0） */
@@ -90,8 +95,9 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   showAllProjects = false,
   editable = true,
   compactMarkers = false,
-  focusAnnotationId = null,
   focusRegionId = null,
+  flyToRegion = null,
+  onRegionSelect,
   polygonColor = '#ffff00',
   polygonOpacity = 0.1,
   lightIntensity = 1.0,
@@ -138,6 +144,10 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const polygonOpacityRef = useRef<number>(polygonOpacity);
   const onObjectClickRef = useRef<(() => void) | undefined>(onObjectClick);
   useEffect(() => { onObjectClickRef.current = onObjectClick; }, [onObjectClick]);
+  const onRegionSelectRef = useRef(onRegionSelect);
+  useEffect(() => { onRegionSelectRef.current = onRegionSelect; }, [onRegionSelect]);
+  // マーカーを作り直すたびに増やす（強調表示・fly-to をやり直すため）
+  const [markersVersion, setMarkersVersion] = useState(0);
   const researchProjectIdRef = useRef<string | null>(researchProjectId);
   useEffect(() => { researchProjectIdRef.current = researchProjectId; }, [researchProjectId]);
   const showAllProjectsRef = useRef<boolean>(showAllProjects);
@@ -180,21 +190,6 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const targetManifest = useRef<string | null>(null);
   const tagetCanvas = useRef<string | null>(null);
 
-  const handleAnnotationClick = useCallback(
-    (
-      id: string,
-      creator: string,
-      title: string,
-      description: string,
-      media: [],
-      wikidata: [],
-      bibliography: []
-    ) => {
-      setInfoPanel({ id, creator, title, description, media, wikidata, bibliography });
-    },
-    [setInfoPanel]
-  );
-
   // focusRegionId に対応するマーカーをハイライト（textual エディタ用）
   useEffect(() => {
     const highlightColor = '#3b82f6';
@@ -228,61 +223,40 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       if (focusRegionId && p.userData.regionId === focusRegionId) highlightPolygon(p);
       else dimPolygon(p);
     });
-  }, [focusRegionId, manifestUrl]);
+  }, [focusRegionId, manifestUrl, markersVersion]);
 
-  // focusAnnotationIdが変わったときにカメラを移動
-  const focusAnnotationIdRef = useRef<string | null>(null);
+  // flyToRegion が要求されたら、その領域の保存視点へカメラを移動する。
+  // マーカーがまだ読み込まれていなければ、作り直し（markersVersion）を待って再試行する。
   const cameraAnimationRef = useRef<gsap.core.Tween | null>(null);
+  const pendingFlyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (flyToRegion) pendingFlyRef.current = flyToRegion.regionId;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flyToRegion?.nonce]);
 
   useEffect(() => {
-    // nullの場合はRefをリセットして終了
-    if (!focusAnnotationId) {
-      focusAnnotationIdRef.current = null;
-      return;
-    }
-    if (!cameraRef.current) return;
-
-    // 同じIDの場合はスキップ（重複実行防止）
-    if (focusAnnotationIdRef.current === focusAnnotationId) return;
-    focusAnnotationIdRef.current = focusAnnotationId;
-
-    // spritesRefからfocusAnnotationIdに一致するスプライトを探す
-    const targetSprite = spritesRef.current.find(
-      (sprite) => sprite.userData.id === focusAnnotationId
+    const regionId = pendingFlyRef.current;
+    const camera = cameraRef.current;
+    if (!regionId || !camera) return;
+    const marker = [...spritesRef.current, ...polygonsRef.current].find(
+      (m) => m.userData.regionId === regionId
     );
+    if (!marker) return;
+    pendingFlyRef.current = null;
+    const camPos = marker.userData.camPos as [number, number, number] | undefined;
+    if (!camPos) return;
 
-    if (targetSprite && targetSprite.userData.camPos) {
-      const targetCamPos = targetSprite.userData.camPos;
-
-      // 既存のアニメーションがあれば停止
-      if (cameraAnimationRef.current) {
-        cameraAnimationRef.current.kill();
-      }
-
-      // GSAPでスムーズにカメラを移動
-      cameraAnimationRef.current = gsap.to(cameraRef.current.position, {
-        x: targetCamPos[0],
-        y: targetCamPos[1],
-        z: targetCamPos[2],
-        duration: 0.8,
-        ease: 'power2.out',
-        onComplete: () => {
-          cameraAnimationRef.current = null;
-        },
-      });
-
-      // InfoPanelも更新
-      handleAnnotationClick(
-        targetSprite.userData.id,
-        targetSprite.userData.creator,
-        targetSprite.userData.title,
-        targetSprite.userData.description,
-        targetSprite.userData.media,
-        targetSprite.userData.wikidata,
-        targetSprite.userData.bibliography
-      );
-    }
-  }, [focusAnnotationId, handleAnnotationClick]);
+    if (cameraAnimationRef.current) cameraAnimationRef.current.kill();
+    cameraAnimationRef.current = gsap.to(camera.position, {
+      x: camPos[0],
+      y: camPos[1],
+      z: camPos[2],
+      duration: 0.8,
+      ease: 'power2.out',
+      onUpdate: () => { controlsRef.current?.update(); },
+      onComplete: () => { cameraAnimationRef.current = null; },
+    });
+  }, [flyToRegion?.nonce, markersVersion]);
 
   // ユーザーがマウス操作を開始したらアニメーションを停止
   useEffect(() => {
@@ -560,7 +534,7 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       //
       // 領域ノードはプロジェクト横断の公開資産なので、target_manifest が一致する全領域を
       // マーカー化する。クリック時のアノテーション一覧は現プロジェクトのものに絞る
-      // （onMouseClick 内の where('researchProjectId','==',pid) フィルタ参照）。
+      // （onMouseClick 内の buildRegionPanel 参照）。
       const regionsQuery = query(collection(db, 'regions'));
       const unsubscribe = onSnapshot(regionsQuery, () => {
         getRegions()
@@ -641,6 +615,7 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
             spritesRef.current = sprites;
             polygonsRef.current = polygons;
+            setMarkersVersion((v) => v + 1);
 
             // マウスクリックイベントの設定
             const raycaster = new THREE.Raycaster();
@@ -669,30 +644,28 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
                   panels[i].remove();
                 }
 
-                const intersectedObject = intersects[0].object;
-
-                // カメラの位置をcamPosにスムーズに移動
-                /*
-                camera.position.set(intersectedObject.userData.camPos[0], intersectedObject.userData.camPos[1], intersectedObject.userData.camPos[2]);
-                // カメラの向きをlookAtが中心になるようにスムーズに向ける
-                camera.updateMatrixWorld();
-                camera.lookAt(intersectedObject.position);
-                camera.up.set(0, 100, 0); // カメラのアップベクトルを設定
-                camera.updateProjectionMatrix();
-                animate();
-                
-                gsap.to(camera.position, {
-                  x: intersectedObject.userData.camPos[0],
-                  y: intersectedObject.userData.camPos[1],
-                  z: intersectedObject.userData.camPos[2],
-                  duration: 1, // アニメーションの持続時間（秒）
-                  onUpdate: () => {
-                    camera.lookAt(intersectedObject.position);
-                    camera.updateProjectionMatrix();
-                    animate();
-                  }
+                // クリック位置に重なっている領域をすべて集める。ポリゴンはモデルを貫いて
+                // 裏側のものにも当たるので、見えている表面付近のものだけに絞る。
+                // スプライトは depthTest なしで常に見えるので距離を問わない。
+                const modelHit = modelRef.current
+                  ? raycaster.intersectObject(modelRef.current, true)[0]
+                  : undefined;
+                const nearestPolygon = intersects.find((h) => !(h.object instanceof THREE.Sprite));
+                const baseDist = modelHit?.distance ?? nearestPolygon?.distance ?? Infinity;
+                const tol = 0.01 + baseDist * 0.01;
+                const visibleHits = intersects.filter(
+                  (h) => h.object instanceof THREE.Sprite || h.distance <= baseDist + tol
+                );
+                if (visibleHits.length === 0) {
+                  onObjectClickRef.current?.();
+                  return;
+                }
+                const regionIds: string[] = [];
+                visibleHits.forEach((h) => {
+                  const rid = h.object.userData.regionId as string | undefined;
+                  if (rid && !regionIds.includes(rid)) regionIds.push(rid);
                 });
-                */
+                const intersectedObject = visibleHits[0].object;
 
                 // 既存の情報パネルを削除
                 if (infoPanelRef.current) {
@@ -702,38 +675,14 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
                 selectedPolygonRef.current = null;
 
                 // マーカーは常に regionId を持つ
-                const regionId = intersectedObject.userData.regionId as string | undefined;
+                const regionId = regionIds[0];
                 if (!regionId) return;
+                onRegionSelectRef.current?.(regionId);
 
-                // regionId に紐づくアノテーションを取得。
+                // regionId に紐づくアノテーションを取得（重なっている領域は切り替え候補として添える）。
                 // showAllProjects = true のときは projectId フィルタを掛けず全件取る（read-only 用途）。
-                const pid = researchProjectIdRef.current;
-                const showAll = showAllProjectsRef.current;
-                const q2 = (!showAll && pid)
-                  ? query(
-                      collection(db, 'test'),
-                      where('regionId', '==', regionId),
-                      where('researchProjectId', '==', pid)
-                    )
-                  : query(collection(db, 'test'), where('regionId', '==', regionId));
-                getDocs(q2).then((snap) => {
-                  const anns = snap.docs.map((d) => {
-                    const a = d.data();
-                    return {
-                      id: d.id,
-                      creator: a.creator ?? '',
-                      createdAt: a.createdAt ?? undefined,
-                      researchProjectId: a.researchProjectId ?? undefined,
-                      title: a.data?.body?.label ?? '',
-                      description: a.data?.body?.value ?? '',
-                      media: a.media ?? [],
-                      wikidata: a.wikidata ?? [],
-                      bibliography: a.bibliography ?? [],
-                      tags: a.tags ?? [],
-                      relatedAnnotations: a.relatedAnnotations ?? [],
-                    };
-                  });
-                  setRegionPanel({ regionId, annotations: anns });
+                buildRegionPanel(regionIds, researchProjectIdRef.current, showAllProjectsRef.current).then((panel) => {
+                  setRegionPanel(panel);
                   setInfoPanel(null);
                 });
 
@@ -1056,7 +1005,7 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       });
       */
     });
-  }, [manifestUrl, editable, handleAnnotationClick]);
+  }, [manifestUrl, editable, setInfoPanel, setRegionPanel]);
 
   // compactMarkersの変更時にスプライトのマテリアルとサイズを更新
   useEffect(() => {
@@ -1133,6 +1082,8 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     // 1. 領域ノードを regions コレクションに保存
     const regionDoc = await addDoc(collection(db, 'regions'), {
       creator: user.uid,
+      // 作成したプロジェクト。そのプロジェクトの owner も領域を削除できる
+      researchProjectId: pid,
       createdAt: Date.now(),
       target_manifest: targetManifest.current,
       target_canvas: tagetCanvas.current,

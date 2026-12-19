@@ -4,9 +4,13 @@
 
 > 旧称 `firestore.rules.draft` はリネーム済み（[firebase.json](../firebase.json) も `firestore.rules` を参照）。旧 creator ベースのルールは [firestore.rules.legacy](../firestore.rules.legacy) にロールバック用として保管。
 >
-> **未反映**: タグ語彙（`tagVocabulary`）のルールはリポジトリに追記済みだが本番未適用。下記参照。
+> 2026-12-19 デプロイ: タグ語彙（`tagVocabulary`）のルールと、owner による領域削除（`regions` の delete に「`researchProjectId` のプロジェクトの owner」を追加）を本番に反映。既存領域は `scripts/backfill-region-project.ts` で `researchProjectId` を付与済み（推定できなかった 3 件は creator のみ削除可）。
+>
+> 2026-12-19 デプロイ（2）: `test` の update を共同編集に合わせて整理。同プロジェクトの editor 以上なら作成者でなくても更新できる（従来どおり）が、`researchProjectId` と `creator` の書き換えは不可に。旧データ（`researchProjectId` なし）は creator のみで、`researchProjectId` を足すならそのプロジェクトの editor 以上。delete は作成者（そのプロジェクトの editor 以上）かプロジェクト owner のみに絞った（editor は他人のアノテを削除不可）。
 
 ## ルールテスト
+
+> firebase-tools 最新版は JDK 25 以上が必要。手元が JDK 23 の場合は `npx firebase-tools@14 emulators:exec --project demo-test --only firestore,auth "npx tsx test/rules/firestore.test.ts"` で実行できる。
 
 [test/rules/firestore.test.ts](../test/rules/firestore.test.ts) に `@firebase/rules-unit-testing` によるシナリオを定義。
 

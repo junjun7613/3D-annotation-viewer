@@ -9,20 +9,24 @@ export type DeleteRegionResult =
 
 /**
  * 領域ノードを削除する。以下の条件をすべて満たす場合のみ削除:
- *  - region が存在し、creator === uid（Firestore ルールと一致）
+ *  - region が存在し、creator === uid か、ownerProjectId が region の researchProjectId と一致
+ *    （呼び出し側が owner のときだけ ownerProjectId を渡す。Firestore ルールと一致）
  *  - test コレクションに regionId 参照が 0 件
  *  - 同マニフェストの TEI element mapping に regionId 参照が 0 件
  */
 export async function deleteRegionIfUnused(
   regionId: string,
-  uid: string
+  uid: string,
+  ownerProjectId: string | null = null,
 ): Promise<DeleteRegionResult> {
   const regionRef = doc(db, 'regions', regionId);
   const regionSnap = await getDoc(regionRef);
   if (!regionSnap.exists()) return { ok: false, reason: 'not_found' };
 
-  const region = regionSnap.data() as { creator?: string; target_manifest?: string };
-  if (region.creator !== uid) return { ok: false, reason: 'forbidden' };
+  const region = regionSnap.data() as { creator?: string; target_manifest?: string; researchProjectId?: string };
+  const isCreator = region.creator === uid;
+  const isRegionProjectOwner = !!ownerProjectId && region.researchProjectId === ownerProjectId;
+  if (!isCreator && !isRegionProjectOwner) return { ok: false, reason: 'forbidden' };
 
   // アノテーション参照チェック（プロジェクト横断・全ユーザー）
   const annQuery = query(collection(db, 'test'), where('regionId', '==', regionId));

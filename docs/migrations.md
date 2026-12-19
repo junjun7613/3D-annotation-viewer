@@ -9,6 +9,7 @@
 | `migrate-description-to-markdown.ts` | body.value: Editor.js JSON → Markdown 文字列 | 未実行 |
 | `migrate-to-projects.ts` | creator ごとに Project を作成、test に `researchProjectId` 付与 | 実行済み（2026-06-07、154件） |
 | `delete-empty-projects.ts` | 指定 email ユーザーが作成したアノテ 0 件プロジェクトを削除（`--dry-run`/`--yes` 対応） | 随時 |
+| `backfill-region-project.ts` | regions に `researchProjectId` を付与（参照する最古のアノテ → 参照なしは同マニフェストのプロジェクトが一意ならそれ → `--orphan-pid=<pid> [--manifest=<url>]` で明示指定）。owner による領域削除のため | 2026-12-19 実行（194/197 件付与） |
 | `backup-firestore.ts` | 全コレクションのスナップショットを `.firestore-backups/` に保存 | 随時 |
 
 ## migrate-tei-elements.ts
