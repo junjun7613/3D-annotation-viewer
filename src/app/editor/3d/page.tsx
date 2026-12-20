@@ -7,7 +7,7 @@ import { useAuthState } from 'react-firebase-hooks/auth';
 import type { NextPage } from 'next';
 import SignIn from '@/app/components/SignIn';
 import ProjectSwitcher from '@/app/components/ProjectSwitcher';
-import ThreeCanvas from '@/app/components/ThreeCanvasManifest';
+import ThreeCanvas, { type ModelCanvas } from '@/app/components/ThreeCanvasManifest';
 import { FaPencilAlt, FaBook, FaRegFilePdf, FaTrashAlt, FaList, FaUpload } from 'react-icons/fa';
 import { LuMapPin, LuLasso, LuEye, LuEyeOff, LuCircleDot } from 'react-icons/lu';
 import { FaLink } from 'react-icons/fa6';
@@ -123,11 +123,30 @@ const Home: NextPage = () => {
   // ビューア上で強調する領域と、カメラ移動の要求
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
   const [flyToRegion, setFlyToRegion] = useState<{ regionId: string; nonce: number } | null>(null);
+  // 3D モデルを持つキャンバス（複数あれば切り替えられる）
+  const [canvases, setCanvases] = useState<ModelCanvas[]>([]);
+  const [currentCanvasIndex, setCurrentCanvasIndex] = useState(0);
+  useEffect(() => {
+    setCanvases([]);
+    setCurrentCanvasIndex(0);
+  }, [manifestUrl]);
 
-  // アノテーション一覧から選んだアノテーションへ移動：領域の視点へカメラを動かし、詳細を開く
+  // 手動でキャンバスを切り替えたら、前のキャンバスの領域パネル・詳細は閉じる
+  const switchCanvas = (index: number) => {
+    if (index === currentCanvasIndex) return;
+    setRegionPanel(null);
+    setInfoPanel(null);
+    setActiveRegionId(null);
+    setCurrentCanvasIndex(index);
+  };
+
+  // アノテーション一覧から選んだアノテーションへ移動：必要ならキャンバスを切り替え、
+  // 領域の視点へカメラを動かし、詳細を開く
   const jumpToAnnotation = async (annotationId: string) => {
     const t = await fetchAnnotationTarget(annotationId);
     if (!t) return;
+    const idx = t.canvasId ? canvases.findIndex((c) => c.id === t.canvasId) : -1;
+    if (idx >= 0) setCurrentCanvasIndex(idx);
     setRegionPanel(null);
     setObjectAnnotationPanelOpen(false);
     setInfoPanel(t.panel);
@@ -1924,7 +1943,33 @@ const Home: NextPage = () => {
                 setActiveRegionId(null);
                 setObjectAnnotationPanelOpen(true);
               }}
+              canvasIndex={currentCanvasIndex}
+              onCanvasesLoaded={setCanvases}
             />
+            {/* キャンバス（モデル）切り替え */}
+            {canvases.length > 1 && (
+              <div
+                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-1 px-1.5 py-1 rounded-lg bg-black/60 backdrop-blur-sm"
+                title={`${canvases.length} models`}
+              >
+                {canvases.map((c, idx) => {
+                  const active = idx === currentCanvasIndex;
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => switchCanvas(idx)}
+                      title={c.label}
+                      className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition ${
+                        active ? 'bg-blue-500 text-white' : 'text-white/80 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="font-semibold">{idx + 1}</span>
+                      <span className="max-w-[120px] truncate">{c.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {/* Annotation mode toolbar */}
             <div className="absolute top-4 left-4 z-[100] flex flex-col gap-1">
               <div className="flex flex-col bg-[var(--card-bg)]/95 rounded-lg shadow-lg backdrop-blur-sm border border-[var(--border)] overflow-hidden">

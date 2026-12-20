@@ -60,7 +60,40 @@ interface ThreeCanvasProps {
   lightIntensity?: number;
   onCapture?: (dataUrl: string) => void;
   onObjectClick?: () => void; // マーカー以外をクリックしたとき（オブジェクト全体選択）
+  /** 表示するキャンバス（manifest.items のうち 3D モデルを持つものの順番）。既定 0 */
+  canvasIndex?: number;
+  /** マニフェスト読み込み後、3D モデルを持つキャンバスの一覧を通知する */
+  onCanvasesLoaded?: (canvases: ModelCanvas[]) => void;
 }
+
+/** 3D モデルを持つキャンバス（マニフェスト中の順） */
+export interface ModelCanvas {
+  id: string;
+  label: string;
+  modelUrl: string;
+  format?: string;
+}
+
+/** IIIF の言語マップから表示用ラベルを取り出す */
+const labelText = (label: unknown, fallback: string): string => {
+  if (typeof label === 'string') return label;
+  if (label && typeof label === 'object') {
+    const values = Object.values(label as Record<string, unknown>).flat();
+    const first = values.find((v) => typeof v === 'string');
+    if (typeof first === 'string') return first;
+  }
+  return fallback;
+};
+
+/** manifest.items から、最初の painting annotation の body が 3D モデルであるキャンバスを取り出す */
+const extractModelCanvases = (manifest: {
+  items?: { id: string; label?: unknown; items?: { items?: { body?: { id?: string; format?: string } }[] }[] }[];
+}): ModelCanvas[] =>
+  (manifest.items ?? []).flatMap((c, i) => {
+    const body = c.items?.[0]?.items?.[0]?.body;
+    if (!body?.id) return [];
+    return [{ id: c.id, label: labelText(c.label, `Model ${i + 1}`), modelUrl: body.id, format: body.format }];
+  });
 
 // regions コレクションからマーカー用データを取得する関数
 interface RegionDoc {
@@ -103,13 +136,18 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   lightIntensity = 1.0,
   onCapture,
   onObjectClick,
+  canvasIndex = 0,
+  onCanvasesLoaded,
 }) => {
   //const canvasRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   // イベントリスナーの存在を追跡するフラグ
-  const clickListenerAdded = useRef(false);
-  const dblClickListenerAdded = useRef(false);
-  const contextMenuListenerAdded = useRef(false);
+  // window に登録中のマウスイベントハンドラ（領域の再取得ごとに最新のものへ付け替える）
+  const windowListenersRef = useRef<{
+    click?: (e: MouseEvent) => void;
+    dblclick?: (e: MouseEvent) => void;
+    contextmenu?: (e: MouseEvent) => void;
+  }>({});
   const [user] = useAuthState(auth);
   const userRef = useRef(user);
   const setInfoPanel = useSetAtom(infoPanelAtom);
@@ -189,6 +227,14 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
   const targetManifest = useRef<string | null>(null);
   const tagetCanvas = useRef<string | null>(null);
+  // キャンバス切り替え: マニフェスト読み込み effect の中で作った関数を、外の effect から呼ぶ
+  const canvasIndexRef = useRef(canvasIndex);
+  const onCanvasesLoadedRef = useRef(onCanvasesLoaded);
+  useEffect(() => { onCanvasesLoadedRef.current = onCanvasesLoaded; }, [onCanvasesLoaded]);
+  const canvasesRef = useRef<ModelCanvas[]>([]);
+  const loadCanvasRef = useRef<((index: number) => void) | null>(null);
+  const latestRegionsRef = useRef<RegionDoc[]>([]);
+  const buildMarkersRef = useRef<((regions: RegionDoc[]) => void) | null>(null);
 
   // focusRegionId に対応するマーカーをハイライト（textual エディタ用）
   useEffect(() => {
@@ -356,6 +402,27 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     labelRenderer.domElement.style.pointerEvents = 'none';
     document.body.appendChild(labelRenderer.domElement);
 
+    // この effect の後片付け用（manifest・editable が変わったときや StrictMode の再実行で、
+    // 古いシーン・描画ループ・カメラ操作・購読が残って新しいものと重ならないようにする）
+    let disposed = false;
+    let rafId = 0;
+    let unsubscribeRegions: (() => void) | null = null;
+    let controlsInstance: OrbitControls | null = null;
+    const removeWindowListeners = () => {
+      const l = windowListenersRef.current;
+      if (l.click) window.removeEventListener('click', l.click);
+      if (l.dblclick) window.removeEventListener('dblclick', l.dblclick);
+      if (l.contextmenu) window.removeEventListener('contextmenu', l.contextmenu);
+      windowListenersRef.current = {};
+    };
+
+    // manifest 切替時は前のマニフェストのキャンバス情報を捨てる
+    //（読み込み完了前にキャンバス番号が変わっても、古いマニフェストのモデルを読まないように）
+    canvasesRef.current = [];
+    loadCanvasRef.current = null;
+    buildMarkersRef.current = null;
+    latestRegionsRef.current = [];
+
     // manifest 切替時はエラー・進捗状態をリセット
     setLoadError(null);
     setIsProgressVisible(true);
@@ -418,23 +485,19 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     };
 
     fetchManifest().then((manifest) => {
+      if (disposed) return;
       //getAnnotations().then(annotationData => {
 
       console.log('Loaded manifest:', manifest);
 
-      // Check if the manifest structure is correct
-      if (!manifest.items || !manifest.items[0] || !manifest.items[0].items ||
-          !manifest.items[0].items[0] || !manifest.items[0].items[0].items ||
-          !manifest.items[0].items[0].items[0] || !manifest.items[0].items[0].items[0].body) {
+      const canvases = extractModelCanvases(manifest);
+      if (canvases.length === 0) {
         console.error('Invalid manifest structure:', manifest);
         return;
       }
-
-      const importedModel = manifest.items[0].items[0].items[0].body.id;
-      const importedFormat: string | undefined = manifest.items[0].items[0].items[0].body.format;
-      console.log('Model URL:', importedModel, 'format:', importedFormat);
+      canvasesRef.current = canvases;
       targetManifest.current = manifestUrl;
-      tagetCanvas.current = manifest.items[0].id;
+      onCanvasesLoadedRef.current?.(canvases);
 
       // body.format (MIME) または URL 拡張子から loader を選択
       const detectKind = (url: string, format?: string): 'gltf' | 'obj' | 'fbx' | 'ply' => {
@@ -461,7 +524,24 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         }
       };
 
-      const onLoaded = (model: THREE.Object3D) => {
+      // 切り替えで古いモデルの読み込みが後から終わった場合に捨てるための番号
+      let loadSeq = 0;
+      const disposeModel = (model: THREE.Object3D) => {
+        scene.remove(model);
+        model.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry?.dispose();
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => m?.dispose());
+        });
+      };
+
+      const onLoaded = (model: THREE.Object3D, seq: number) => {
+        if (disposed || seq !== loadSeq) {
+          disposeModel(model);
+          return;
+        }
         console.log('Model loaded successfully:', model);
         scene.add(model);
         modelRef.current = model;
@@ -476,7 +556,8 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         setIsProgressVisible(false);
       };
 
-      const onError = (error: unknown) => {
+      const onError = (error: unknown, seq: number) => {
+        if (disposed || seq !== loadSeq) return;
         console.error('An error happened loading the model:', error);
         setIsProgressVisible(false);
         // Draco の Aborted() は Emscripten の WASM heap 上限に達したときに発生する。
@@ -492,130 +573,164 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         }
       };
 
-      const kind = detectKind(importedModel, importedFormat);
-
-      if (kind === 'gltf') {
-        const loader = new GLTFLoader();
-        try {
-          const dracoLoader = new DRACOLoader();
-          dracoLoader.setDecoderPath('/draco/');
-          dracoLoader.setDecoderConfig({ type: 'wasm' });
-          dracoLoader.preload();
-          loader.setDRACOLoader(dracoLoader);
-          console.log('DRACO loader configured');
-        } catch (error) {
-          console.warn('DRACO loader failed to initialize, continuing without it:', error);
+      const loadCanvas = (index: number) => {
+        const target = canvases[Math.min(Math.max(index, 0), canvases.length - 1)];
+        const seq = ++loadSeq;
+        tagetCanvas.current = target.id;
+        if (modelRef.current) {
+          disposeModel(modelRef.current);
+          modelRef.current = null;
         }
-        loader.load(importedModel, (gltf) => onLoaded(gltf.scene), onProgress, onError);
-      } else if (kind === 'obj') {
-        const loader = new OBJLoader();
-        loader.load(importedModel, (obj) => onLoaded(obj), onProgress, onError);
-      } else if (kind === 'fbx') {
-        const loader = new FBXLoader();
-        loader.load(importedModel, (fbx) => onLoaded(fbx), onProgress, onError);
-      } else if (kind === 'ply') {
-        const loader = new PLYLoader();
-        loader.load(
-          importedModel,
-          (geometry) => {
-            geometry.computeVertexNormals();
-            const material = geometry.hasAttribute('color')
-              ? new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide })
-              : new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
-            const mesh = new THREE.Mesh(geometry, material);
-            onLoaded(mesh);
-          },
-          onProgress,
-          onError
-        );
-      }
+        setLoadError(null);
+        setIsProgressVisible(true);
+        const progressBar = document.getElementById('progress-bar');
+        if (progressBar) progressBar.style.width = '0%';
+
+        const importedModel = target.modelUrl;
+        const importedFormat = target.format;
+        console.log('Model URL:', importedModel, 'format:', importedFormat);
+        const done = (model: THREE.Object3D) => onLoaded(model, seq);
+        const fail = (error: unknown) => onError(error, seq);
+        const kind = detectKind(importedModel, importedFormat);
+
+        if (kind === 'gltf') {
+          const loader = new GLTFLoader();
+          try {
+            const dracoLoader = new DRACOLoader();
+            dracoLoader.setDecoderPath('/draco/');
+            dracoLoader.setDecoderConfig({ type: 'wasm' });
+            dracoLoader.preload();
+            loader.setDRACOLoader(dracoLoader);
+            console.log('DRACO loader configured');
+          } catch (error) {
+            console.warn('DRACO loader failed to initialize, continuing without it:', error);
+          }
+          loader.load(importedModel, (gltf) => done(gltf.scene), onProgress, fail);
+        } else if (kind === 'obj') {
+          const loader = new OBJLoader();
+          loader.load(importedModel, (obj) => done(obj), onProgress, fail);
+        } else if (kind === 'fbx') {
+          const loader = new FBXLoader();
+          loader.load(importedModel, (fbx) => done(fbx), onProgress, fail);
+        } else if (kind === 'ply') {
+          const loader = new PLYLoader();
+          loader.load(
+            importedModel,
+            (geometry) => {
+              geometry.computeVertexNormals();
+              const material = geometry.hasAttribute('color')
+                ? new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide })
+                : new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
+              const mesh = new THREE.Mesh(geometry, material);
+              done(mesh);
+            },
+            onProgress,
+            fail
+          );
+        }
+      };
+      loadCanvasRef.current = loadCanvas;
+      loadCanvas(canvasIndexRef.current);
+
+      const buildMarkers = (regions: RegionDoc[]) => {
+        // 現在のマーカーを削除
+        spritesRef.current.forEach((sprite) => scene.remove(sprite));
+        polygonsRef.current.forEach((polygon) => scene.remove(polygon));
+
+        const sprites: THREE.Sprite[] = [];
+        const polygons: THREE.Mesh[] = [];
+
+        regions
+          // 表示中のキャンバスの領域だけ（target_canvas のない古い領域は先頭キャンバス扱い）
+          .filter((region) => region.target_manifest === manifestUrl)
+          .filter((region) =>
+            region.target_canvas
+              ? region.target_canvas === tagetCanvas.current
+              : tagetCanvas.current === canvases[0].id
+          )
+          .forEach((region) => {
+            const sel = region.selector;
+
+            if (sel.type === '3DSelector' && sel.value) {
+              let material: THREE.SpriteMaterial;
+              if (compactMarkersRef.current) {
+                const canvas = document.createElement('canvas');
+                canvas.width = 64;
+                canvas.height = 64;
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                  ctx.beginPath();
+                  ctx.arc(32, 32, 28, 0, Math.PI * 2);
+                  ctx.strokeStyle = '#ef4444';
+                  ctx.lineWidth = 4;
+                  ctx.stroke();
+                }
+                const texture = new THREE.CanvasTexture(canvas);
+                material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true, opacity: 1.0 });
+              } else {
+                const texture = new THREE.TextureLoader().load('/images/button.png');
+                texture.colorSpace = THREE.SRGBColorSpace;
+                material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true, opacity: 0.7 });
+              }
+
+              const sprite = new THREE.Sprite(material);
+              sprite.renderOrder = 999;
+              sprite.position.set(Number(sel.value[0]), Number(sel.value[1]), Number(sel.value[2]));
+              sprite.scale.set(
+                compactMarkersRef.current ? 0.05 : 0.1,
+                compactMarkersRef.current ? 0.05 : 0.1,
+                0.2
+              );
+              sprite.userData = {
+                regionId: region.id,
+                camPos: sel.camPos,
+              };
+              scene.add(sprite);
+              sprites.push(sprite);
+
+            } else if (sel.type === 'PolygonSelector' && sel.area) {
+              const coordinates = sel.area;
+              const vertices: THREE.Vector3[] = [];
+              for (let i = 0; i < coordinates.length; i += 3) {
+                vertices.push(new THREE.Vector3(Number(coordinates[i]), Number(coordinates[i + 1]), Number(coordinates[i + 2])));
+              }
+              // モデル表面の凹凸に沿わせた表示用ジオメトリ（保存データは頂点のまま）
+              const geometry = buildDrapedPolygonGeometry(vertices, modelRef.current);
+              const material = new THREE.MeshBasicMaterial({
+                ...polygonMaterialParams,
+                color: polygonColorRef.current,
+                opacity: polygonOpacityRef.current,
+              });
+              const polygon = new THREE.Mesh(geometry, material);
+              polygon.userData = {
+                regionId: region.id,
+                camPos: sel.camPos,
+                vertices,
+                draped: !!modelRef.current,
+              };
+              scene.add(polygon);
+              polygons.push(polygon);
+            }
+          });
+
+        spritesRef.current = sprites;
+        polygonsRef.current = polygons;
+        setMarkersVersion((v) => v + 1);
+      };
+      buildMarkersRef.current = buildMarkers;
 
       // regions コレクションの変更を監視してマーカーを再生成
       //
-      // 領域ノードはプロジェクト横断の公開資産なので、target_manifest が一致する全領域を
+      // 領域ノードはプロジェクト横断の公開資産なので、表示中のマニフェスト・キャンバスの全領域を
       // マーカー化する。クリック時のアノテーション一覧は現プロジェクトのものに絞る
       // （onMouseClick 内の buildRegionPanel 参照）。
       const regionsQuery = query(collection(db, 'regions'));
-      const unsubscribe = onSnapshot(regionsQuery, () => {
+      unsubscribeRegions = onSnapshot(regionsQuery, () => {
         getRegions()
           .then((regions) => {
-            // 現在のマーカーを削除
-            spritesRef.current.forEach((sprite) => scene.remove(sprite));
-            polygonsRef.current.forEach((polygon) => scene.remove(polygon));
-
-            const sprites: THREE.Sprite[] = [];
-            const polygons: THREE.Mesh[] = [];
-
-            regions
-              .filter((region) => region.target_manifest === manifestUrl)
-              .forEach((region) => {
-                const sel = region.selector;
-
-                if (sel.type === '3DSelector' && sel.value) {
-                  let material: THREE.SpriteMaterial;
-                  if (compactMarkersRef.current) {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = 64;
-                    canvas.height = 64;
-                    const ctx = canvas.getContext('2d');
-                    if (ctx) {
-                      ctx.beginPath();
-                      ctx.arc(32, 32, 28, 0, Math.PI * 2);
-                      ctx.strokeStyle = '#ef4444';
-                      ctx.lineWidth = 4;
-                      ctx.stroke();
-                    }
-                    const texture = new THREE.CanvasTexture(canvas);
-                    material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true, opacity: 1.0 });
-                  } else {
-                    const texture = new THREE.TextureLoader().load('/images/button.png');
-                    texture.colorSpace = THREE.SRGBColorSpace;
-                    material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true, opacity: 0.7 });
-                  }
-
-                  const sprite = new THREE.Sprite(material);
-                  sprite.renderOrder = 999;
-                  sprite.position.set(Number(sel.value[0]), Number(sel.value[1]), Number(sel.value[2]));
-                  sprite.scale.set(
-                    compactMarkersRef.current ? 0.05 : 0.1,
-                    compactMarkersRef.current ? 0.05 : 0.1,
-                    0.2
-                  );
-                  sprite.userData = {
-                    regionId: region.id,
-                    camPos: sel.camPos,
-                  };
-                  scene.add(sprite);
-                  sprites.push(sprite);
-
-                } else if (sel.type === 'PolygonSelector' && sel.area) {
-                  const coordinates = sel.area;
-                  const vertices: THREE.Vector3[] = [];
-                  for (let i = 0; i < coordinates.length; i += 3) {
-                    vertices.push(new THREE.Vector3(Number(coordinates[i]), Number(coordinates[i + 1]), Number(coordinates[i + 2])));
-                  }
-                  // モデル表面の凹凸に沿わせた表示用ジオメトリ（保存データは頂点のまま）
-                  const geometry = buildDrapedPolygonGeometry(vertices, modelRef.current);
-                  const material = new THREE.MeshBasicMaterial({
-                    ...polygonMaterialParams,
-                    color: polygonColorRef.current,
-                    opacity: polygonOpacityRef.current,
-                  });
-                  const polygon = new THREE.Mesh(geometry, material);
-                  polygon.userData = {
-                    regionId: region.id,
-                    camPos: sel.camPos,
-                    vertices,
-                    draped: !!modelRef.current,
-                  };
-                  scene.add(polygon);
-                  polygons.push(polygon);
-                }
-              });
-
-            spritesRef.current = sprites;
-            polygonsRef.current = polygons;
-            setMarkersVersion((v) => v + 1);
+            if (disposed) return;
+            latestRegionsRef.current = regions;
+            buildMarkers(regions);
 
             // マウスクリックイベントの設定
             const raycaster = new THREE.Raycaster();
@@ -864,35 +979,15 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
               }
             };
 
-            // イベントリスナーの設定
-            if (!clickListenerAdded.current) {
-              window.addEventListener('click', onMouseClick);
-              clickListenerAdded.current = true;
-            }
-
-            if (editable && !dblClickListenerAdded.current) {
-              window.addEventListener('dblclick', onMouseDblClick);
-              dblClickListenerAdded.current = true;
-            }
-
-            if (!contextMenuListenerAdded.current) {
-              window.addEventListener('contextmenu', onContextMenu);
-              contextMenuListenerAdded.current = true;
-            }
-
-            return () => {
-              if (clickListenerAdded.current) {
-                window.removeEventListener('click', onMouseClick);
-                clickListenerAdded.current = false;
-              }
-              if (dblClickListenerAdded.current) {
-                window.removeEventListener('dblclick', onMouseDblClick);
-                dblClickListenerAdded.current = false;
-              }
-              if (contextMenuListenerAdded.current) {
-                window.removeEventListener('contextmenu', onContextMenu);
-                contextMenuListenerAdded.current = false;
-              }
+            // イベントリスナーの設定（前回登録分を外して、このシーンのハンドラに付け替える）
+            removeWindowListeners();
+            window.addEventListener('click', onMouseClick);
+            if (editable) window.addEventListener('dblclick', onMouseDblClick);
+            window.addEventListener('contextmenu', onContextMenu);
+            windowListenersRef.current = {
+              click: onMouseClick,
+              dblclick: editable ? onMouseDblClick : undefined,
+              contextmenu: onContextMenu,
             };
           })
           .catch((error) => console.error('Error loading annotations:', error));
@@ -901,6 +996,7 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       // コントロール
       const controls = new OrbitControls(camera, renderer.domElement);
+      controlsInstance = controls;
       controls.enableDamping = true; // 慣性を有効にする
       controls.dampingFactor = 0.1; // ダンピングの強さ（大きいほど早く止まる）
       controls.minDistance = 0.8; // ズームインの最小距離
@@ -933,7 +1029,8 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       // アニメーションループ
       const animate = () => {
-        requestAnimationFrame(animate);
+        if (disposed) return;
+        rafId = requestAnimationFrame(animate);
         controls.update(); // コントロールの更新
         renderer.render(scene, camera);
         labelRenderer.render(scene, camera);
@@ -988,10 +1085,6 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       };
       animate();
 
-      // クリーンアップ
-      return () => {
-        unsubscribe();
-      };
 
       /*
       // ブラウザのリサイズ処理
@@ -1005,7 +1098,65 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       });
       */
     });
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      unsubscribeRegions?.();
+      removeWindowListeners();
+      controlsInstance?.dispose();
+      if (cameraAnimationRef.current) {
+        cameraAnimationRef.current.kill();
+        cameraAnimationRef.current = null;
+      }
+      // このシーンのモデル・マーカーを解放
+      scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = (mesh as { material?: THREE.Material | THREE.Material[] }).material;
+        (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((m) => m.dispose());
+      });
+      scene.clear();
+      modelRef.current = null;
+      spritesRef.current = [];
+      polygonsRef.current = [];
+      infoPanelRef.current = null;
+      selectedSpriteRef.current = null;
+      selectedPolygonRef.current = null;
+      canvasesRef.current = [];
+      loadCanvasRef.current = null;
+      buildMarkersRef.current = null;
+      renderer.dispose();
+      labelRenderer.domElement.remove();
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+      window.removeEventListener('error', handleWindowError);
+    };
   }, [manifestUrl, editable, setInfoPanel, setRegionPanel]);
+
+  // キャンバス切り替え: モデルを読み直し、そのキャンバスの領域だけをマーカーにする。
+  // シーン・レンダラ・リスナーはマニフェスト単位のまま使い回す
+  useEffect(() => {
+    if (canvasIndexRef.current === canvasIndex) return;
+    canvasIndexRef.current = canvasIndex;
+    const loadCanvas = loadCanvasRef.current;
+    if (!loadCanvas || canvasesRef.current.length === 0) return; // マニフェスト読み込み前なら初回読み込みが使う
+    if (infoPanelRef.current) {
+      sceneRef.current?.remove(infoPanelRef.current);
+      infoPanelRef.current = null;
+    }
+    selectedSpriteRef.current = null;
+    selectedPolygonRef.current = null;
+    // 視点を初期位置に戻す（領域への移動要求があれば、マーカー再生成後に flyToRegion が上書きする）
+    if (cameraAnimationRef.current) {
+      cameraAnimationRef.current.kill();
+      cameraAnimationRef.current = null;
+    }
+    cameraRef.current?.position.set(0, 0, 2);
+    controlsRef.current?.target.set(0, 0, 0);
+    controlsRef.current?.update();
+    loadCanvas(canvasIndex);
+    buildMarkersRef.current?.(latestRegionsRef.current);
+  }, [canvasIndex]);
 
   // compactMarkersの変更時にスプライトのマテリアルとサイズを更新
   useEffect(() => {

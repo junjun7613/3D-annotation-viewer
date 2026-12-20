@@ -107,7 +107,8 @@ public/ontology/relation-hierarchy.json  # 関係性プロパティ階層
 - マーカークリック → 領域アノテーション一覧 → 選択 → 詳細
 - マーカー以外クリック → オブジェクトレベルアノテーション一覧 → 選択 → 詳細
 - 領域が重なっている位置のクリックは、その位置の全領域を `RegionPanelContent.overlapping` に入れ、領域一覧の上部で切り替えられる（2D は点の内外判定、3D はレイの当たりのうち見えている表面付近のもの）
-- ビューア左のアノテーション一覧（`AnnotationListDialog`）で選ぶと、詳細を開き、該当領域へ移動する（2D はキャンバスを切り替えてズーム、3D は領域の保存視点 `camPos` へカメラ移動）。共通処理は `src/lib/services/regionAnnotations.ts`
+- 3D マニフェストに 3D モデルを持つキャンバスが複数あれば、ビューア下部で切り替えられる（`ThreeCanvas` の `canvasIndex`）。シーンは使い回してモデルだけ読み直し、マーカーは表示中キャンバスの領域（`target_canvas` 一致）のみ。新規領域・アノテーションは表示中キャンバスに付く
+- ビューア左のアノテーション一覧（`AnnotationListDialog`）で選ぶと、詳細を開き、該当領域へ移動する（2D・3D ともキャンバスを切り替えたうえで、2D はズーム、3D は領域の保存視点 `camPos` へカメラ移動）。共通処理は `src/lib/services/regionAnnotations.ts`
 
 ### 3D ポリゴンの表示（表面への密着）
 
