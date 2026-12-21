@@ -35,7 +35,7 @@ import { createWikidataItem } from '@/lib/services/wikidata';
 import { objectAnnotationService } from '@/lib/services/objectMetadata';
 import { deleteRegionIfUnused } from '@/lib/services/regions';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-import type { MediaItem, WikidataItem, BibliographyItem, BibliographyRoleType, BibliographicRelationType, AuthorityRelationType, AuthorityEntityType, MediaRelationType, ReferenceLevel, MediaRoleType, LocationItem, TagItem } from '@/types/main';
+import type { MediaItem, WikidataItem, BibliographyItem, AuthorityRelationType, AuthorityEntityType, MediaRelationType, ReferenceLevel, MediaRoleType, LocationItem, TagItem } from '@/types/main';
 import type { TagFormData } from '@/app/components/dialogs/TagDialog';
 
 // Custom hooks
@@ -56,6 +56,9 @@ import {
   AnnotationListDialog,
   TagDialog,
 } from '@/app/components/dialogs';
+import type { BibliographyFormData } from '@/app/components/dialogs/BibliographyDialog';
+import { buildBibliographyItem } from '@/utils/bibliography';
+import BibliographyDetails from '@/app/components/BibliographyDetails';
 import RegionAnnotationList from '@/app/components/RegionAnnotationList';
 import { canManageProject } from '@/lib/services/projects';
 import { buildRegionPanel, fetchAnnotationTarget } from '@/lib/services/regionAnnotations';
@@ -1074,47 +1077,22 @@ const Home: NextPage = () => {
     setIsAuthorityUploadDialogOpen(false);
   };
 
-  const saveBib = async (dialogData: {
-    author: string; title: string; year: string; page: string; pdf: string;
-    roleType: BibliographyRoleType; relationTypes: BibliographicRelationType[]; addedComment: string;
-    containerTitle?: string; volume?: string; issue?: string; pages?: string; publisher?: string; doi?: string;
-  }) => {
-    const { author: bibAuthor, title: bibTitle, year: bibYear, page: bibPage, pdf: bibPDF,
-      roleType, relationTypes, addedComment, containerTitle, volume, issue, pages, publisher, doi } = dialogData;
-    const data: BibliographyItem = {
-      id: uuidv4(),
-      author: bibAuthor,
-      title: bibTitle,
-      year: bibYear,
-      page: bibPage,
-      pdf: bibPDF,
-      roleType,
-      relationTypes,
-      addedBy: user?.uid,
-      addedAt: Date.now(),
-      addedComment,
-      ...(containerTitle && { containerTitle }),
-      ...(volume && { volume }),
-      ...(issue && { issue }),
-      ...(pages && { pages }),
-      ...(publisher && { publisher }),
-      ...(doi && { doi }),
-    };
-
+  const saveBib = async (dialogData: BibliographyFormData) => {
     const docRef = doc(db, 'test', infoPanelContent?.id || '');
     const docSnap = await getDoc(docRef);
 
     if (docSnap.exists()) {
       const origData = docSnap.data();
       if (editBibIndex !== null) {
-        const existing = origData.bibliography[editBibIndex];
-        const updatedItem = { ...data, id: existing.id };
+        const existing = origData.bibliography[editBibIndex] as BibliographyItem;
+        const updatedItem = buildBibliographyItem(dialogData, { id: existing.id, uid: user?.uid, existing });
         const newBib = origData.bibliography.map((b: BibliographyItem, i: number) => i === editBibIndex ? updatedItem : b);
         await updateDoc(docRef, { bibliography: newBib });
         if (infoPanelContent?.bibliography) {
           infoPanelContent.bibliography[editBibIndex] = updatedItem;
         }
       } else {
+        const data = buildBibliographyItem(dialogData, { id: uuidv4(), uid: user?.uid });
         await updateDoc(docRef, { bibliography: [...origData.bibliography, data] });
         infoPanelContent?.bibliography.push(data);
       }
@@ -2992,6 +2970,7 @@ const Home: NextPage = () => {
                                   <p className="text-sm text-[var(--text-secondary)] line-clamp-2">
                                     {bibItem.title}
                                   </p>
+                                  <BibliographyDetails item={bibItem} />
                                 </div>
                               </div>
                               <div className="flex gap-1 ml-2">
@@ -3316,13 +3295,8 @@ const Home: NextPage = () => {
         isOpen={isBibDialogOpen}
         onClose={handleBibCloseDialog}
         onSave={(data) => saveBib(data)}
-        initialAuthor={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.author || '') : ''}
-        initialTitle={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.title || '') : ''}
-        initialYear={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.year || '') : ''}
-        initialPage={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.page || '') : ''}
-        initialPdf={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.pdf || '') : ''}
-        initialRoleType={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.roleType || ':PrimarySource') : ':PrimarySource'}
-        initialRelationTypes={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex]?.relationTypes || []) : []}
+        initialItem={editBibIndex !== null ? (infoPanelContent?.bibliography[editBibIndex] ?? null) : null}
+        projectId={projectId}
       />
 
       <AnnotationListDialog

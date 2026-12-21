@@ -85,6 +85,10 @@ public/ontology/relation-hierarchy.json  # 関係性プロパティ階層
 - `relationTypes` 未設定の旧データも P177 = `crm:P67_refers_to` で E13 を出力する（P17 を失わないため）
 - オブジェクト単位のリソースは RDF API で複数のオブジェクトアノテーションからマージされる。各リソースに `sourceAnnotationId` を付け、`ObjectMetadata.objectAnnotations` から最小限の `oa:Annotation` ノードを出力して P17 の先とする
 
+書誌の項目のうち、文献そのものの事項（`containerTitle` / `volume` / `issue` / `pages`＝掲載ページ範囲 / `publisher` / `doi`）は書誌ノードに、**この紐づけで参照する箇所** `locators`（`{type, value}` の順序つき配列。例: 頁 93-95・図 4・註 12）は E13 に付く（同じ文献でもアノテーションごとに違うため）。RDF では `<E13> :hasLocator <…/bib-{id}/locator-{k}>`、各ノードは `:Locator`（`:locatorType`・`rdf:value`・`:order`）。種類（頁・図・図版・表・註・番号・行・章節・巻・その他）は [public/ontology/locator-types.json](public/ontology/locator-types.json) が UI・RDF 共通の定義で、`:LocatorType`（`crm:E55_Type` 下位）の個体として出力。`bibo:locator` 系は domain が `bibo:Document` なので使わず、`rdfs:seeAlso` で対応を示すのみ。`page` はページ番号ではなく Web ページの URL。書誌ダイアログでは、プロジェクト内で登録済みの書誌（`test` の `bibliography` を DOI、なければ著者・タイトル・年で名寄せ。`src/lib/services/bibliographyLibrary.ts`）を検索して選ぶと、文献の情報だけを自動入力する（該当箇所・関係・コメントは入れない）。編集しても `addedBy` / `addedAt`（最初に紐づけた人・日時）は変えず、`updatedBy` / `updatedAt` に記録する（`src/utils/bibliography.ts`）。
+
+**同じ文献は 1 つの書誌ノード**: 各書誌項目は紐づけの `id` とは別に文献の `documentId` を持ち、RDF の書誌ノード URI は `urn:project:{pid}:bibliography:{documentId}`（IIIF の seeAlso の `id` も同じ。`bibliographyDocumentUri`）。登録済みの書誌から選ぶとその `documentId` を引き継ぎ、選ばずに入力しても名寄せキーが一致すれば同じ値にする（「別の文献として登録」で外せる）。`documentId` のない旧データは名寄せキーのハッシュ（`k…`、`documentIdOf`）を使うので、マイグレーションなしで新旧がまとまる。書誌ノードの事項は同じ文献の紐づけ全体から項目ごとに最新の値を採って 1 回だけ出力し、直接トリプル・E13・該当箇所は紐づけごと。範囲はプロジェクト単位（プロジェクトをまたぐ同一性は表さない）。`researchProjectId` のない旧データは従来どおり紐づけごとの `{manifest}/bibliography/{id}`。
+
 書誌の E13 は、資料–文献接続の上位モデル（SLC、`inscription_ref/ontology/slc_core.ttl`）の `slc:LinkAssertion` としても出力する。P140 / `slc:assignedTo` = 書誌、P141 / `slc:assigned` = 対象。`slc:mode slc:FromReferenced`、`slc:carriedOutBy`（`slc:HumanAgent`）、`slc:assertedAt` を併記。
 
 ### アノテーション間関係

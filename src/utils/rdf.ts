@@ -1,5 +1,7 @@
 import type { BibliographyItem, MediaItem, WikidataItem, ObjectMetadata, NewAnnotation, Project, TagItem } from '@/types/main';
 import { renderMarkdown, extractResourceRefs } from './markdown';
+import { LOCATOR_TYPES } from './locators';
+import { bibliographyDocumentUri } from './bibliography';
 
 const PREFIXES =
   '@prefix : <https://www.example.com/vocabulary/> .\n' +
@@ -20,6 +22,26 @@ const PREFIXES =
   '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n' +
   // 資料–文献接続の上位モデル（inscription_ref と共有）。書誌の接続を slc:LinkAssertion としても記述する。
   '@prefix slc: <https://example.org/source-literature-link/ns#> .\n';
+
+// 3.7 参照箇所（Locator）の語彙。種類の個体は public/ontology/locator-types.json から生成する。
+//   bibo:locator は domain が bibo:Document で、付与行為（E13）に付けると E13 が文書と推論されてしまうため使わない。
+//   種類ごとに対応する BIBO のプロパティは rdfs:seeAlso で示すだけにする（subPropertyOf にすると domain を引き継ぐ）。
+function buildLocatorVocabulary(): string {
+  let ttl =
+    '\n# -- 3.7 Locator（書誌の紐づけで参照する箇所） --\n' +
+    ':Locator a rdfs:Class ;\n  rdfs:comment "書誌の紐づけ（E13）で参照する文献中の箇所の 1 要素（頁・図・図版・註・番号など）。種類を :locatorType、値を rdf:value、並び順を :order で示す。" .\n' +
+    ':LocatorType a rdfs:Class ;\n  rdfs:subClassOf crm:E55_Type ;\n  rdfs:comment "参照箇所の種類（頁・図・図版・表・註・番号・行・章節・巻・その他）。" .\n' +
+    ':hasLocator a rdf:Property ;\n  rdfs:domain crm:E13_Attribute_Assignment ;\n  rdfs:range :Locator ;\n  rdfs:seeAlso bibo:locator ;\n  rdfs:comment "書誌の紐づけで参照する箇所。同じ文献でも紐づけ（アノテーション）ごとに異なるため、文献ではなく付与行為に付ける。文献自体の掲載範囲は書誌ノードの bibo:pages。" .\n' +
+    ':locatorType a rdf:Property ;\n  rdfs:domain :Locator ;\n  rdfs:range :LocatorType ;\n  rdfs:subPropertyOf crm:P2_has_type .\n' +
+    ':order a rdf:Property ;\n  rdfs:domain :Locator ;\n  rdfs:range xsd:nonNegativeInteger ;\n  rdfs:comment "同じ紐づけの中での並び順（0 始まり）。" .\n';
+  LOCATOR_TYPES.forEach((t) => {
+    ttl += `${t.uri} a :LocatorType ;\n  rdfs:label "${escapeLiteral(t.label)}"@ja, "${escapeLiteral(t.labelEn)}"@en ;\n  rdfs:comment "${escapeLiteral(t.description)}"`;
+    if (t.seeAlso.length > 0) ttl += ` ;\n  rdfs:seeAlso ${t.seeAlso.join(', ')}`;
+    ttl += ' .\n';
+  });
+  return ttl;
+}
+const LOCATOR_VOCAB = buildLocatorVocabulary();
 
 const VOCAB_DEFINITIONS =
   '\n# ============================================================\n' +
@@ -182,6 +204,7 @@ const VOCAB_DEFINITIONS =
   ':TagScheme a rdfs:Class ;\n  rdfs:subClassOf crm:E55_Type ;\n  rdfs:comment "タグの分類軸（key）。プロジェクト内で自動蓄積される非統制の語彙体系。" .\n' +
   ':Tag a rdfs:Class ;\n  rdfs:subClassOf crm:E55_Type ;\n  rdfs:comment "タグの値（value）。所属する分類軸を crm:P127_has_broader_term で示す。" .\n' +
   ':has_tag a rdf:Property ;\n  rdfs:domain oa:Annotation ;\n  rdfs:range :Tag ;\n  rdfs:subPropertyOf crm:P2_has_type ;\n  rdfs:comment "アノテーションにプロジェクト内のタグ（key:value）を付与する。統制語彙ではないため、典拠を伴う分類には :classified_as を用いる。" .\n' +
+  LOCATOR_VOCAB +
 
   // ----------------------------------------------------------
   // 4. Deprecated relation properties (backward-compat only)
@@ -236,7 +259,6 @@ export function buildTurtle(
   const manifestBase = manifestId.split('/').slice(0, -1).join('/');
   const annoBase = `${manifestBase}/annotation`;
   const mediaBase = `${manifestBase}/media`;
-  const bibBase = `${manifestBase}/bibliography`;
   const tagBase = `${manifestBase}/tag`;
 
   let ttl = PREFIXES;
@@ -245,6 +267,26 @@ export function buildTurtle(
   // :Tag / :TagScheme 定義が重複出力されないよう既出を記録する。
   const emittedTagSchemes = new Set<string>();
   const emittedTags = new Set<string>();
+
+  // 書誌ノード（文献そのもの）は、プロジェクト内で同じ文献なら 1 つにまとめる。
+  // URI は urn:project:{pid}:bibliography:{documentId}。紐づけ（E13・該当箇所・関係）は紐づけごとのまま。
+  // 文献の事項は同じ文献の紐づけ全体から、項目ごとに最後に登録・編集された値を採って最後に 1 回だけ出力する。
+  // プロジェクトのない旧データは、従来どおり紐づけごとのノード（{manifest}/bibliography/{id}）。
+  const bibDocs = new Map<string, { roleType: { value: string; at: number } | null; fields: Partial<Record<BibDocField, { value: string; at: number }>> }>();
+  const bibDocUri = (item: BibliographyItem, pid: string | undefined, legacyPath: string): string =>
+    bibliographyDocumentUri(item, pid, manifestBase, legacyPath);
+  const addBibDoc = (uri: string, item: BibliographyItem) => {
+    const at = item.updatedAt ?? item.addedAt ?? 0;
+    const d = bibDocs.get(uri) ?? { roleType: null, fields: {} };
+    BIB_DOC_FIELDS.forEach((f) => {
+      const v = item[f];
+      if (v === undefined || v === null || String(v).trim() === '') return;
+      const cur = d.fields[f];
+      if (!cur || at >= cur.at) d.fields[f] = { value: String(v), at };
+    });
+    if (item.roleType && (!d.roleType || at >= d.roleType.at)) d.roleType = { value: item.roleType, at };
+    bibDocs.set(uri, d);
+  };
 
   // ----- Research Project リソース（メンバー一覧は除外、createdBy のみ参照） -----
   projects.forEach((p) => {
@@ -355,9 +397,11 @@ export function buildTurtle(
 
     // Object bibliography（文書が主語）
     (objectMetadata.bibliography ?? []).forEach((item: BibliographyItem) => {
-      const roleType = item.roleType ?? ':PrimarySource';
-      const bibUri = `${bibBase}/object-${item.id}`;
-      ttl += buildBibNode(bibUri, roleType, item, manifestId);
+      const sourceId = (item as { sourceAnnotationId?: string }).sourceAnnotationId;
+      const pid = objectAnnotations.find((a) => a.id === sourceId)?.researchProjectId;
+      const bibUri = bibDocUri(item, pid, `object-${item.id}`);
+      addBibDoc(bibUri, item);
+      ttl += buildBibConnectionStatement(bibUri, item, manifestId);
       ttl += buildE13ForBib(item, manifestId, bibUri, objCtx(item));
     });
   }
@@ -385,7 +429,10 @@ export function buildTurtle(
       const annAuthUris = new Set((ann.wikidata ?? []).map((w) => w.uri));
       refs.bibIds
         .filter((id) => annBibIds.has(id))
-        .forEach((id) => ps.push(`  cito:cites <${bibBase}/${id}>`));
+        .forEach((id) => {
+          const b = (ann.bibliography ?? []).find((x) => x.id === id)!;
+          ps.push(`  cito:cites <${bibDocUri(b, ann.researchProjectId, id)}>`);
+        });
       refs.authIds
         .filter((id) => annAuthIds.has(id) || annAuthUris.has(id))
         .forEach((id) => {
@@ -495,9 +542,9 @@ export function buildTurtle(
 
       // Annotation bibliography（文書が主語）
       (ann.bibliography as BibliographyItem[] ?? []).forEach((item) => {
-        const roleType = item.roleType ?? ':PrimarySource';
-        const bibUri = `${bibBase}/${item.id}`;
-        ttl += buildBibNode(bibUri, roleType, item, targetUri);
+        const bibUri = bibDocUri(item, ann.researchProjectId, item.id);
+        addBibDoc(bibUri, item);
+        ttl += buildBibConnectionStatement(bibUri, item, targetUri);
         ttl += buildE13ForBib(item, targetUri, bibUri, annCtx);
       });
 
@@ -550,6 +597,15 @@ export function buildTurtle(
       });
     });
 
+  // 書誌ノード（文献そのもの）を 1 つずつ出力
+  bibDocs.forEach((d, uri) => {
+    const merged: Partial<BibliographyItem> = {};
+    BIB_DOC_FIELDS.forEach((f) => { const v = d.fields[f]?.value; if (v !== undefined) (merged as Record<string, string>)[f] = v; });
+    const lines = buildBibProps(merged as BibliographyItem);
+    ttl += `\n<${uri}> a crm:E31_Document, ${d.roleType?.value ?? ':PrimarySource'}` +
+      (lines.length > 0 ? ' ;\n' + lines.join(' ;\n') : '') + ' .\n';
+  });
+
   return ttl;
 }
 
@@ -576,11 +632,15 @@ function mediaClass(type: string): string {
   return ':IIIFManifest';
 }
 
-// 書誌ノード（接続トリプル + 書誌事項）を1文で出力する。
-// 接続は旧データでも P67 で必ず1行以上あるので、書誌事項が空でも文は正しく閉じる。
-function buildBibNode(bibUri: string, roleType: string, item: BibliographyItem, targetUri: string): string {
-  const lines = [...buildBibConnections(item, `<${targetUri}>`), ...buildBibProps(item)];
-  return `\n<${bibUri}> a crm:E31_Document, ${roleType} ;\n` + lines.join(' ;\n') + ' .\n';
+// 文献の事項（書誌ノードに付く。紐づけごとに違う該当箇所・関係・コメントは含めない）
+const BIB_DOC_FIELDS = [
+  'author', 'title', 'year', 'containerTitle', 'volume', 'issue', 'pages', 'publisher', 'doi', 'page', 'pdf',
+] as const;
+type BibDocField = (typeof BIB_DOC_FIELDS)[number];
+
+// 文献 → 対象の直接トリプル（紐づけごと）。旧データでも P67 で必ず 1 行以上ある
+function buildBibConnectionStatement(bibUri: string, item: BibliographyItem, targetUri: string): string {
+  return `\n<${bibUri}>\n` + buildBibConnections(item, `<${targetUri}>`).join(' ;\n') + ' .\n';
 }
 
 function buildBibProps(item: BibliographyItem): string[] {
@@ -691,6 +751,13 @@ function buildE13ForBib(
   // リソース自身の addedBy/addedAt を優先、なければアノテーションの値にフォールバック
   const by = item.addedBy ?? ctx.by;
   const at = item.addedAt ?? ctx.at;
+  // 参照箇所ノード（紐づけごと。関係の種類ごとに分かれた E13 から共通に指す）
+  const locators = (item.locators ?? []).filter((l) => l.value);
+  const locatorUris = locators.map((_, k) => `${ctx.eventBase}/bib-${item.id}/locator-${k}`);
+  const locatorNodes = locators.map((l, k) => {
+    const typeUri = LOCATOR_TYPES.find((t) => t.id === l.type)?.uri ?? ':OtherLocator';
+    return `\n<${locatorUris[k]}> a :Locator ;\n  :locatorType ${typeUri} ;\n  rdf:value "${escapeLiteral(l.value)}" ;\n  :order ${k} .\n`;
+  }).join('');
   return types.map((prop, i) => {
     const eventUri = `${ctx.eventBase}/bib-${item.id}-${i}`;
     let ttl = `\n<${eventUri}> a crm:E13_Attribute_Assignment, slc:LinkAssertion ;\n`;
@@ -703,8 +770,11 @@ function buildE13ForBib(
     ttl += '  slc:mode slc:FromReferenced';
     if (by) ttl += ` ;\n  slc:carriedOutBy <urn:uid:${by}>`;
     if (at) ttl += ` ;\n  slc:assertedAt "${new Date(at).toISOString()}"^^xsd:dateTime`;
+    // この紐づけで参照する箇所。文献の掲載範囲 bibo:pages（書誌ノード側）とは別で、
+    // 同じ文献でもアノテーションごとに違うので付与行為の側に付ける
+    if (locatorUris.length > 0) ttl += ` ;\n  :hasLocator ${locatorUris.map((u) => `<${u}>`).join(', ')}`;
     return ttl + e13Tail(eventUri, by, at, ctx.contextUri, item.addedComment);
-  }).join('') + (by ? `<urn:uid:${by}> a slc:HumanAgent .\n` : '');
+  }).join('') + locatorNodes + (by ? `<urn:uid:${by}> a slc:HumanAgent .\n` : '');
 }
 
 function buildE13ForAuthority(

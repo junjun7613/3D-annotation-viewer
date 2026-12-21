@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { NewAnnotation, IIIFAnnotation, IIIFTextualBody, WikidataItem } from '@/types/main';
 import { toWikidataEntityUri } from '@/lib/services/wikidata';
 import { renderMarkdown } from './markdown';
+import { bibliographyDocumentUri } from './bibliography';
 
 export interface GeoFeature {
   '@context': string;
@@ -362,7 +363,7 @@ function buildSeeAlsoItems(doc: NewAnnotation, manifestBase: string): Record<str
     doc.bibliography.forEach((bibItem) => {
       const bibEntry: Record<string, unknown> = {
         // RDFと同一のURIを id として付与
-        id: `${manifestBase}/bibliography/${bibItem.id}`,
+        id: bibliographyDocumentUri(bibItem, doc.researchProjectId, manifestBase, bibItem.id),
         type: 'Text',
         label: { en: [`${bibItem.author} (${bibItem.year}). ${bibItem.title}`] },
         format: bibItem.pdf ? 'application/pdf' : 'text/plain',

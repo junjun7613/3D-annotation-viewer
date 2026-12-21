@@ -1,0 +1,15 @@
+{
+  "description": "書誌の紐づけで参照する箇所（Locator）の種類。UI の選択肢と RDF（:LocatorType の個体）の両方がこのファイルを読む。種類を足すときはここに追記する。",
+  "locatorTypes": [
+    {"id": "page", "uri": ":PageLocator", "label": "頁", "labelEn": "page", "prefix": "p.", "description": "本文のページ", "seeAlso": ["bibo:pages", "bibo:pageStart", "bibo:pageEnd"], "example": "93 / 93-95"},
+    {"id": "figure", "uri": ":FigureLocator", "label": "図", "labelEn": "figure", "prefix": "図", "description": "本文中の図（挿図）", "seeAlso": [], "example": "4 / 4-2"},
+    {"id": "plate", "uri": ":PlateLocator", "label": "図版", "labelEn": "plate", "prefix": "図版", "description": "巻末などの図版・写真図版（挿図と区別する）", "seeAlso": [], "example": "12 / XII"},
+    {"id": "table", "uri": ":TableLocator", "label": "表", "labelEn": "table", "prefix": "表", "description": "表", "seeAlso": [], "example": "3"},
+    {"id": "note", "uri": ":NoteLocator", "label": "註", "labelEn": "note", "prefix": "註", "description": "脚注・後注", "seeAlso": [], "example": "12"},
+    {"id": "number", "uri": ":NumberLocator", "label": "番号", "labelEn": "number", "prefix": "No.", "description": "資料集・報告書の中での番号（遺物番号、碑文集成の番号、カタログ番号など）", "seeAlso": ["bibo:number"], "example": "VI 1234 / 57"},
+    {"id": "line", "uri": ":LineLocator", "label": "行", "labelEn": "line", "prefix": "l.", "description": "翻刻・史料の行", "seeAlso": [], "example": "3-5"},
+    {"id": "section", "uri": ":SectionLocator", "label": "章・節", "labelEn": "section", "prefix": "§", "description": "章・節", "seeAlso": ["bibo:chapter", "bibo:section"], "example": "2.3"},
+    {"id": "volume", "uri": ":VolumeLocator", "label": "巻・冊", "labelEn": "volume", "prefix": "vol.", "description": "多巻本の中の巻（文献自体の Volume とは別に、参照箇所として）", "seeAlso": ["bibo:volume"], "example": "2"},
+    {"id": "other", "uri": ":OtherLocator", "label": "その他", "labelEn": "other", "prefix": "", "description": "上のどれにも当たらないもの", "seeAlso": [], "example": "—"}
+  ]
+}

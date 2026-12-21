@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="950" viewBox="0 0 1600 950" font-family="Hiragino Sans, Hiragino Kaku Gothic ProN, sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker></defs>
+<rect width="1600" height="950" fill="#fff"/>
+<rect x="470" y="18" width="660" height="196" fill="#f4f4f4" stroke="#000" stroke-width="1.6"/>
+<text x="800" y="46" font-size="15" font-weight="700" text-anchor="middle" fill="#000">Manifest  &lt;…/iiif/3/104/manifest&gt;</text>
+<rect x="520.0" y="94.0" width="560" height="92" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="800" y="124.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">Canvas</text>
+<text x="800" y="145.0" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/iiif/3/104/canvas/p1&gt;</text>
+<text x="800" y="166.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">image of the object</text>
+<rect x="215.0" y="288.0" width="330" height="84" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="380" y="314.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">oa:SpecificResource (region)</text>
+<text x="380" y="335.0" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/region/nQrpWe5F…&gt;</text>
+<text x="380" y="356.0" font-size="13" font-weight="400" text-anchor="middle" fill="#555">oa:hasSelector → FragmentSelector</text>
+<rect x="1055.0" y="288.0" width="330" height="84" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1220" y="314.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">oa:SpecificResource (region)</text>
+<text x="1220" y="335.0" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/region/Pjnzgspq…&gt;</text>
+<text x="1220" y="356.0" font-size="13" font-weight="400" text-anchor="middle" fill="#555">oa:hasSelector → FragmentSelector</text>
+<polyline points="380,288 560,188" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="452" y="236" font-size="14" font-weight="400" text-anchor="end" fill="#000">oa:hasSource</text>
+<polyline points="1220,288 1040,188" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1148" y="236" font-size="14" font-weight="400" text-anchor="start" fill="#000">oa:hasSource</text>
+<rect x="25.0" y="668.0" width="290" height="104" rx="12" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="170" y="693.5" font-size="14" font-weight="400" text-anchor="middle" fill="#555">oa:Annotation</text>
+<text x="170" y="714.5" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/ae638f9d…&gt;</text>
+<text x="170" y="735.5" font-size="15" font-weight="400" text-anchor="middle" fill="#000">「冒頭の失われている行」</text>
+<text x="170" y="756.5" font-size="13" font-weight="400" text-anchor="middle" fill="#555">prov:wasAttributedTo, :fromProject</text>
+<rect x="1285.0" y="668.0" width="290" height="104" rx="12" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1430" y="693.5" font-size="14" font-weight="400" text-anchor="middle" fill="#555">oa:Annotation</text>
+<text x="1430" y="714.5" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/710175ed…&gt;</text>
+<text x="1430" y="735.5" font-size="15" font-weight="400" text-anchor="middle" fill="#000">「commeantibusの解釈」</text>
+<text x="1430" y="756.5" font-size="13" font-weight="400" text-anchor="middle" fill="#555">prov:wasAttributedTo, :fromProject</text>
+<polyline points="170,668 290,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="216" y="470" font-size="14" font-weight="400" text-anchor="end" fill="#000">oa:hasTarget</text>
+<polyline points="1430,668 1310,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1384" y="470" font-size="14" font-weight="400" text-anchor="start" fill="#000">oa:hasTarget</text>
+<rect x="550.0" y="654.0" width="500" height="132" rx="0" fill="#e6e6e6" stroke="#000" stroke-width="2.6"/>
+<text x="800" y="683.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">crm:E31_Document, :ResearchLiterature</text>
+<text x="800" y="704.0" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000">&lt;urn:project:87ffebdf…:bibliography:k074108a5914068b1&gt;</text>
+<text x="800" y="725.0" font-size="15" font-weight="400" text-anchor="middle" fill="#000">M. Chetoui (2024), Entretenir le réseau viaire…</text>
+<text x="800" y="746.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">Revue Tunisienne d’Archéologie 7, pp. 109–128</text>
+<text x="800" y="767.0" font-size="12.5" font-weight="400" text-anchor="middle" fill="#555">(dc:creator, dc:title, dcterms:isPartOf, bibo:volume, bibo:pages)</text>
+<polyline points="690,654 520,373" fill="none" stroke="#000" stroke-width="3.2" marker-end="url(#ah)"/>
+<text x="640" y="440" font-size="15" font-weight="700" text-anchor="start" fill="#000">:analyzes</text>
+<text x="640" y="458" font-size="15" font-weight="700" text-anchor="start" fill="#000">:transcribes</text>
+<polyline points="910,654 1080,373" fill="none" stroke="#000" stroke-width="3.2" marker-end="url(#ah)"/>
+<text x="960" y="440" font-size="15" font-weight="700" text-anchor="end" fill="#000">:translates</text>
+<text x="960" y="458" font-size="15" font-weight="700" text-anchor="end" fill="#000">:analyzes</text>
+<rect x="304.0" y="478.0" width="270" height="112" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="295.0" y="469.0" width="270" height="112" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="430" y="498.5" font-size="14" font-weight="700" text-anchor="middle" fill="#000">crm:E13_Attribute_Assignment</text>
+<text x="430" y="519.5" font-size="14" font-weight="400" text-anchor="middle" fill="#000">= slc:LinkAssertion</text>
+<text x="430" y="540.5" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-0  P177 :analyzes</text>
+<text x="430" y="561.5" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-1  P177 :transcribes</text>
+<rect x="1044.0" y="478.0" width="270" height="112" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="1035.0" y="469.0" width="270" height="112" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1170" y="498.5" font-size="14" font-weight="700" text-anchor="middle" fill="#000">crm:E13_Attribute_Assignment</text>
+<text x="1170" y="519.5" font-size="14" font-weight="400" text-anchor="middle" fill="#000">= slc:LinkAssertion</text>
+<text x="1170" y="540.5" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-0  P177 :translates</text>
+<text x="1170" y="561.5" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-1  P177 :analyzes</text>
+<polyline points="410,469 390,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="412" y="428" font-size="13" font-weight="400" text-anchor="start" fill="#000">P141 / slc:assigned</text>
+<polyline points="1190,469 1210,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1188" y="428" font-size="13" font-weight="400" text-anchor="end" fill="#000">P141 / slc:assigned</text>
+<polyline points="540,590 598,654" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="552" y="616" font-size="13" font-weight="400" text-anchor="end" fill="#000">P140 / slc:assignedTo</text>
+<polyline points="1060,590 1002,654" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1048" y="616" font-size="13" font-weight="400" text-anchor="start" fill="#000">P140 / slc:assignedTo</text>
+<polyline points="320,590 262,666" fill="none" stroke="#000" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ah)"/>
+<polyline points="1280,590 1338,666" fill="none" stroke="#000" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ah)"/>
+<text x="300" y="646" font-size="14" font-weight="700" text-anchor="start" fill="#000">P17_was_motivated_by</text>
+<text x="1300" y="646" font-size="14" font-weight="700" text-anchor="end" fill="#000">P17_was_motivated_by</text>
+<line x1="40" y1="862" x2="1560" y2="862" stroke="#bbb" stroke-width="1"/>
+<line x1="40" y1="895" x2="96" y2="895" stroke="#000" stroke-width="3.2" marker-end="url(#ah)"/>
+<text x="106" y="900" font-size="14" font-weight="400" text-anchor="start" fill="#000">direct triple: document → region (one per relation type)</text>
+<line x1="610" y1="895" x2="666" y2="895" stroke="#000" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ah)"/>
+<text x="676" y="900" font-size="14" font-weight="400" text-anchor="start" fill="#000">E13 → annotation in which the link was made</text>
+<rect x="1080" y="885" width="30" height="20" fill="#fff" stroke="#000" stroke-width="1.6"/><rect x="1074" y="879" width="30" height="20" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1120" y="900" font-size="14" font-weight="400" text-anchor="start" fill="#000">two E13 nodes (-0, -1), one per relation type</text>
+<text x="40" y="932" font-size="13" font-weight="400" text-anchor="start" fill="#555">Omitted: P14 / slc:carriedOutBy, P4 → E52 Time-Span, slc:assertedAt, slc:mode, P3 (comment).</text>
+</svg>

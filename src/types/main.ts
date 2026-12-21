@@ -340,12 +340,26 @@ export type BibliographicRelationType =
   | DirectBibliographicRelation
   | ConceptualBibliographicRelation;
 
+/** 参照箇所の種類（public/ontology/locator-types.json の id） */
+export type LocatorType =
+  | 'page' | 'figure' | 'plate' | 'table' | 'note'
+  | 'number' | 'line' | 'section' | 'volume' | 'other';
+
+/** 書誌の紐づけで参照する箇所の 1 要素（例: {type:'page', value:'93-95'}） */
+export interface LocatorItem {
+  type: LocatorType;
+  /** 範囲・枝番を含めて文字列のまま（93-95 / 4-2 / VI 1234） */
+  value: string;
+}
+
 export interface BibliographyItem {
-  id: string;
+  id: string;             // この紐づけの id（アノテーションごと）
+  /** 文献の id。プロジェクト内で同じ文献を指す紐づけは同じ値（RDF の書誌ノード URI に使う）。旧データにはない */
+  documentId?: string;
   author: string;
   title: string;
   year: string;
-  page?: string;
+  page?: string;          // Web ページの URL（ページ番号ではない）
   pdf?: string;
   property?: BibliographyProperty;      // 既存データの後方互換用
   roleType?: BibliographyRoleType;      // 文書タイプ（デフォルト: ':PrimarySource'）
@@ -357,9 +371,13 @@ export interface BibliographyItem {
   containerTitle?: string;
   volume?: string;
   issue?: string;
-  pages?: string;
+  pages?: string;         // 文献自体の掲載ページ範囲（雑誌・論文集中の開始–終了。例: 90-97）
   publisher?: string;
   doi?: string;
+  /** この紐づけで参照する箇所（ページ・図版・註など、順序つき）。文献ではなく紐づけごとの値 */
+  locators?: LocatorItem[];
+  updatedBy?: string;    // 最終編集者 UID（addedBy は最初に紐づけた人のまま残す）
+  updatedAt?: number;    // 最終編集日時（ms）
 }
 
 export interface LocationItem {

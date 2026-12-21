@@ -11,6 +11,7 @@
  */
 
 import { Marked } from 'marked';
+import { formatLocators } from './locators';
 import type { BibliographyItem, WikidataItem, MediaItem } from '@/types/main';
 
 const BIB_PREFIX = '#bib/';
@@ -75,7 +76,9 @@ export function renderMarkdown(markdown: string, ctx: MarkdownContext = {}): str
         if (href.startsWith(BIB_PREFIX)) {
           const id = href.slice(BIB_PREFIX.length);
           const b = ctx.bibliography?.find((x) => x.id === id);
-          const tip = b ? `${b.author || ''}${b.title ? ` "${b.title}"` : ''}${b.year ? ` (${b.year})` : ''}` : id;
+          const tip = b
+            ? `${b.author || ''}${b.title ? ` "${b.title}"` : ''}${b.year ? ` (${b.year})` : ''}${b.locators?.length ? `, ${formatLocators(b.locators)}` : ''}`
+            : id;
           const externalUrl = b?.page;
           const badge = `<span class="md-ref md-ref-bib" data-ref-type="bib" data-ref-id="${escapeHtml(id)}" title="${escapeHtml(tip)}">${text}</span>`;
           if (externalUrl) {

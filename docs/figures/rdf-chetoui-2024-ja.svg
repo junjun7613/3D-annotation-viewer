@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="990" viewBox="0 0 1600 990" font-family="Hiragino Sans, Hiragino Kaku Gothic ProN, sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker></defs>
+<rect width="1600" height="990" fill="#fff"/>
+<rect x="470" y="18" width="660" height="196" fill="#f4f4f4" stroke="#000" stroke-width="1.6"/>
+<text x="800" y="46" font-size="15" font-weight="700" text-anchor="middle" fill="#000">マニフェスト  &lt;…/iiif/3/104/manifest&gt;</text>
+<rect x="520.0" y="94.0" width="560" height="92" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="800" y="124.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">キャンバス</text>
+<text x="800" y="145.0" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/iiif/3/104/canvas/p1&gt;</text>
+<text x="800" y="166.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">資料の画像</text>
+<rect x="215.0" y="288.0" width="330" height="84" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="380" y="314.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">領域（oa:SpecificResource）</text>
+<text x="380" y="335.0" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/region/nQrpWe5F…&gt;</text>
+<text x="380" y="356.0" font-size="13" font-weight="400" text-anchor="middle" fill="#555">oa:hasSelector → 領域の形（セレクタ）</text>
+<rect x="1055.0" y="288.0" width="330" height="84" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1220" y="314.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">領域（oa:SpecificResource）</text>
+<text x="1220" y="335.0" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/region/Pjnzgspq…&gt;</text>
+<text x="1220" y="356.0" font-size="13" font-weight="400" text-anchor="middle" fill="#555">oa:hasSelector → 領域の形（セレクタ）</text>
+<polyline points="380,288 560,188" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="452" y="236" font-size="14" font-weight="400" text-anchor="end" fill="#000">oa:hasSource（所在）</text>
+<polyline points="1220,288 1040,188" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1148" y="236" font-size="14" font-weight="400" text-anchor="start" fill="#000">oa:hasSource（所在）</text>
+<rect x="25.0" y="708.0" width="290" height="104" rx="12" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="170" y="733.5" font-size="14" font-weight="400" text-anchor="middle" fill="#555">アノテーション（oa:Annotation）</text>
+<text x="170" y="754.5" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/ae638f9d…&gt;</text>
+<text x="170" y="775.5" font-size="15" font-weight="400" text-anchor="middle" fill="#000">「冒頭の失われている行」</text>
+<text x="170" y="796.5" font-size="13" font-weight="400" text-anchor="middle" fill="#555">作成者・所属プロジェクトを持つ</text>
+<rect x="1285.0" y="708.0" width="290" height="104" rx="12" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1430" y="733.5" font-size="14" font-weight="400" text-anchor="middle" fill="#555">アノテーション（oa:Annotation）</text>
+<text x="1430" y="754.5" font-size="15" font-weight="700" text-anchor="middle" fill="#000">&lt;…/annotation/710175ed…&gt;</text>
+<text x="1430" y="775.5" font-size="15" font-weight="400" text-anchor="middle" fill="#000">「commeantibusの解釈」</text>
+<text x="1430" y="796.5" font-size="13" font-weight="400" text-anchor="middle" fill="#555">作成者・所属プロジェクトを持つ</text>
+<polyline points="170,708 290,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="216" y="470" font-size="14" font-weight="400" text-anchor="end" fill="#000">oa:hasTarget</text>
+<text x="216" y="488" font-size="14" font-weight="400" text-anchor="end" fill="#000">（対象）</text>
+<polyline points="1430,708 1310,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1384" y="470" font-size="14" font-weight="400" text-anchor="start" fill="#000">oa:hasTarget</text>
+<text x="1384" y="488" font-size="14" font-weight="400" text-anchor="start" fill="#000">（対象）</text>
+<rect x="550.0" y="694.0" width="500" height="132" rx="0" fill="#e6e6e6" stroke="#000" stroke-width="2.6"/>
+<text x="800" y="723.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">文献（crm:E31_Document, :ResearchLiterature）</text>
+<text x="800" y="744.0" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000">&lt;urn:project:87ffebdf…:bibliography:k074108a5914068b1&gt;</text>
+<text x="800" y="765.0" font-size="15" font-weight="400" text-anchor="middle" fill="#000">M. Chetoui (2024), Entretenir le réseau viaire…</text>
+<text x="800" y="786.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">Revue Tunisienne d’Archéologie 7, pp. 109–128</text>
+<text x="800" y="807.0" font-size="12.5" font-weight="400" text-anchor="middle" fill="#555">著者・題名・掲載誌・巻・掲載ページ（dc / dcterms / bibo）</text>
+<polyline points="720,694 540,373" fill="none" stroke="#000" stroke-width="3.2" marker-end="url(#ah)"/>
+<text x="640" y="440" font-size="15" font-weight="700" text-anchor="start" fill="#000">:analyzes</text>
+<text x="640" y="458" font-size="15" font-weight="700" text-anchor="start" fill="#000">:transcribes</text>
+<polyline points="880,694 1060,373" fill="none" stroke="#000" stroke-width="3.2" marker-end="url(#ah)"/>
+<text x="960" y="440" font-size="15" font-weight="700" text-anchor="end" fill="#000">:translates</text>
+<text x="960" y="458" font-size="15" font-weight="700" text-anchor="end" fill="#000">:analyzes</text>
+<rect x="299.0" y="472.0" width="280" height="124" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="290.0" y="463.0" width="280" height="124" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="430" y="488.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">付与行為</text>
+<text x="430" y="509.0" font-size="14" font-weight="700" text-anchor="middle" fill="#000">crm:E13_Attribute_Assignment</text>
+<text x="430" y="530.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">＝ slc:LinkAssertion</text>
+<text x="430" y="551.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-0  P177 関係の種類 :analyzes</text>
+<text x="430" y="572.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-1  P177 関係の種類 :transcribes</text>
+<rect x="1039.0" y="472.0" width="280" height="124" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="1030.0" y="463.0" width="280" height="124" rx="0" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1170" y="488.0" font-size="14" font-weight="400" text-anchor="middle" fill="#555">付与行為</text>
+<text x="1170" y="509.0" font-size="14" font-weight="700" text-anchor="middle" fill="#000">crm:E13_Attribute_Assignment</text>
+<text x="1170" y="530.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">＝ slc:LinkAssertion</text>
+<text x="1170" y="551.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-0  P177 関係の種類 :translates</text>
+<text x="1170" y="572.0" font-size="14" font-weight="400" text-anchor="middle" fill="#000">-1  P177 関係の種類 :analyzes</text>
+<polyline points="410,463 390,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="412" y="418" font-size="13" font-weight="400" text-anchor="start" fill="#000">P141 / slc:assigned</text>
+<text x="412" y="436" font-size="13" font-weight="400" text-anchor="start" fill="#000">付与した先（領域）</text>
+<polyline points="1190,463 1210,374" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1188" y="418" font-size="13" font-weight="400" text-anchor="end" fill="#000">P141 / slc:assigned</text>
+<text x="1188" y="436" font-size="13" font-weight="400" text-anchor="end" fill="#000">付与した先（領域）</text>
+<polyline points="540,596 598,694" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="548" y="628" font-size="13" font-weight="400" text-anchor="end" fill="#000">P140 / slc:assignedTo</text>
+<text x="548" y="646" font-size="13" font-weight="400" text-anchor="end" fill="#000">付与の対象（文献）</text>
+<polyline points="1060,596 1002,694" fill="none" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1052" y="628" font-size="13" font-weight="400" text-anchor="start" fill="#000">P140 / slc:assignedTo</text>
+<text x="1052" y="646" font-size="13" font-weight="400" text-anchor="start" fill="#000">付与の対象（文献）</text>
+<polyline points="320,596 262,706" fill="none" stroke="#000" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ah)"/>
+<polyline points="1280,596 1338,706" fill="none" stroke="#000" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ah)"/>
+<text x="300" y="676" font-size="14" font-weight="700" text-anchor="start" fill="#000">P17_was_motivated_by</text>
+<text x="300" y="694" font-size="13" font-weight="400" text-anchor="start" fill="#000">どのアノテーションで紐づけたか</text>
+<text x="1300" y="676" font-size="14" font-weight="700" text-anchor="end" fill="#000">P17_was_motivated_by</text>
+<text x="1300" y="694" font-size="13" font-weight="400" text-anchor="end" fill="#000">どのアノテーションで紐づけたか</text>
+<line x1="40" y1="902" x2="1560" y2="902" stroke="#bbb" stroke-width="1"/>
+<line x1="40" y1="935" x2="96" y2="935" stroke="#000" stroke-width="3.2" marker-end="url(#ah)"/>
+<text x="106" y="940" font-size="14" font-weight="400" text-anchor="start" fill="#000">直接トリプル：文献 → 領域（関係の種類ごとに1本）</text>
+<line x1="610" y1="935" x2="666" y2="935" stroke="#000" stroke-width="2.4" stroke-dasharray="7 4" marker-end="url(#ah)"/>
+<text x="676" y="940" font-size="14" font-weight="400" text-anchor="start" fill="#000">P17：付与行為 → 紐づけを行ったアノテーション</text>
+<rect x="1080" y="925" width="30" height="20" fill="#fff" stroke="#000" stroke-width="1.6"/><rect x="1074" y="919" width="30" height="20" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<text x="1120" y="940" font-size="14" font-weight="400" text-anchor="start" fill="#000">付与行為2つ（-0, -1）。関係の種類ごとに1つ</text>
+<text x="40" y="972" font-size="13" font-weight="400" text-anchor="start" fill="#555">省略：付与者 P14 / slc:carriedOutBy、付与日時 P4 → E52 Time-Span・slc:assertedAt、slc:mode、コメント P3</text>
+</svg>
