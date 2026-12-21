@@ -70,8 +70,8 @@ const VOCAB_DEFINITIONS =
   '\n# -- 2.1 Bibliographic Resource --\n' +
   ':BibliographicResource a rdfs:Class ;\n  rdfs:subClassOf :LinkedResource ;\n  owl:equivalentClass crm:E73_Information_Object .\n' +
   ':PrimarySource rdfs:subClassOf :BibliographicResource .\n' +
-  ':SecondarySource rdfs:subClassOf :BibliographicResource .\n' +
-  ':Report rdfs:subClassOf :BibliographicResource .\n' +
+  ':ResearchLiterature rdfs:subClassOf :BibliographicResource .\n' +
+  ':SurveyReport rdfs:subClassOf :BibliographicResource .\n' +
 
   // 2.2 Authority Resource
   '\n# -- 2.2 Authority Resource --\n' +
