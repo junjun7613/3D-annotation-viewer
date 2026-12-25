@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { FaPlus, FaLink, FaTrashAlt, FaDrawPolygon } from 'react-icons/fa';
 import type { InfoPanelContent, AnnotationRelationType, AnnotationRelation } from '@/types/main';
 import ForeignProjectBadge from '@/app/components/ForeignProjectBadge';
-import { fetchRegionCreatorName } from '@/lib/services/regions';
+import CreatorName from '@/app/components/CreatorName';
 
 const RELATION_OPTIONS: { value: AnnotationRelationType; label: string; color: string }[] = [
   { value: 'supports',    label: '支持',  color: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' },
@@ -49,23 +49,7 @@ export default function RegionAnnotationList({
   canEditGeometry = false, onEditGeometry, isEditingGeometry = false,
   regionCreator, regionCreatedAt, regionProjectId, currentUid = null,
 }: Props) {
-  // 作成者の表示名（作成時のプロジェクトのメンバーなら引ける。引けなければ uid の先頭）
-  const [creatorName, setCreatorName] = useState<string | null>(null);
-  useEffect(() => {
-    setCreatorName(null);
-    if (!regionCreator || regionCreator === currentUid) return;
-    let cancelled = false;
-    fetchRegionCreatorName(regionCreator, regionProjectId).then((name) => {
-      if (!cancelled) setCreatorName(name);
-    });
-    return () => { cancelled = true; };
-  }, [regionCreator, regionProjectId, currentUid]);
   const isOwnRegion = !!regionCreator && regionCreator === currentUid;
-  const creatorLabel = !regionCreator
-    ? '不明'
-    : isOwnRegion
-    ? 'あなた'
-    : creatorName ?? `${regionCreator.slice(0, 8)}…`;
 
   const [relatingFrom, setRelatingFrom] = useState<string | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<AnnotationRelationType>('supports');
@@ -91,12 +75,12 @@ export default function RegionAnnotationList({
           <p className="text-xs text-[var(--text-secondary)] font-mono mt-0.5 opacity-60">{regionId}</p>
           <p className="flex flex-wrap items-center gap-1 text-xs text-[var(--text-secondary)] mt-1">
             <span>作成者:</span>
-            <span
-              className={isOwnRegion ? 'font-semibold text-amber-700 dark:text-amber-300' : 'text-[var(--text-primary)]'}
-              title={regionCreator ? `uid: ${regionCreator}` : undefined}
-            >
-              {creatorLabel}
-            </span>
+            <CreatorName
+              uid={regionCreator}
+              projectId={regionProjectId}
+              className="text-[var(--text-primary)]"
+              selfClassName="font-semibold text-amber-700 dark:text-amber-300"
+            />
             {regionCreatedAt && (
               <>
                 <span className="opacity-40">·</span>
@@ -257,7 +241,7 @@ export default function RegionAnnotationList({
                     )}
                   </div>
                   <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                    <span>{ann.creator}</span>
+                    <CreatorName uid={ann.creator} projectId={ann.researchProjectId} />
                     {ann.createdAt && (
                       <>
                         <span className="opacity-40">·</span>

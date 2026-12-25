@@ -18,6 +18,7 @@ import { useAtom } from 'jotai';
 import { infoPanelAtom, regionPanelAtom, objectAnnotationListAtom, objectAnnotationPanelOpenAtom } from '@/app/atoms/infoPanelAtom';
 import { showAllProjectsAtom } from '@/app/atoms/annotationFilterAtom';
 import ForeignProjectBadge from '@/app/components/ForeignProjectBadge';
+import CreatorName from '@/app/components/CreatorName';
 import { LuGlobe } from 'react-icons/lu';
 
 import { createSlug } from '@/utils/converter';
@@ -2207,7 +2208,7 @@ const Home: NextPage = () => {
                           )}
                         </div>
                         <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                          <span>{ann.creator}</span>
+                          <CreatorName uid={ann.creator} projectId={ann.researchProjectId} />
                           {ann.createdAt && (
                             <>
                               <span className="opacity-40">·</span>

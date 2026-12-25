@@ -75,10 +75,10 @@ export async function updateRegionSelector(
 }
 
 /**
- * 領域の作成者の表示名。作成時のプロジェクトのメンバー情報（displayName）から引く。
+ * 領域・アノテーションの作成者の表示名。所属プロジェクトのメンバー情報（displayName）から引く。
  * 閲覧者がそのプロジェクトのメンバーでなければルールで読めないので null（名前は公開しない）。
  */
-export async function fetchRegionCreatorName(creator: string, projectId: string | undefined): Promise<string | null> {
+export async function fetchMemberDisplayName(creator: string, projectId: string | undefined): Promise<string | null> {
   if (!projectId) return null;
   try {
     const snap = await getDoc(doc(db, 'projects', projectId, 'members', creator));

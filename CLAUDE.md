@@ -187,7 +187,7 @@ annotation 本文は CommonMark + GFM の Markdown 文字列。`[label](#bib/<id
 - 領域マーカーはプロジェクト横断で表示、領域クリック時のアノテ一覧は現プロジェクトのみ
 - pid なし / 編集権限なしは読み取り専用モード（バナー表示 + 新規作成抑制）
 - 編集権限（共同編集）: 自プロジェクトのアノテーションは、そのプロジェクトの editor 以上なら作成者でなくても編集できる（viewer・他プロジェクトは不可）。`researchProjectId` / `creator` はルールで不変。`researchProjectId` のない旧データは作成者のみ
-- 領域の位置・形の編集: 領域ノードの作成者のみ（プロジェクトの owner も不可）。変えられるのは `selector`（と `updatedAt`）だけで、種類（点／ポリゴン／矩形）は不変。領域一覧の「位置・形を編集」から、2D は枠・頂点のドラッグ（頂点の追加・削除も可）、3D は点の置き直しとポリゴン頂点のドラッグ（モデル表面に沿う）。`updateRegionSelector`（`src/lib/services/regions.ts`）。座標の正は `regions` で、アノテーションに複製された `data.target.selector` は作成時点のまま（IIIF・RDF 出力とも `regions` を参照）。領域一覧には作成者・作成日・作成時のプロジェクトを出す。作成者名は作成時のプロジェクトのメンバー情報の `displayName` から引き（`fetchRegionCreatorName`）、そのプロジェクトのメンバーでなければ uid の先頭だけ（`regions` は誰でも読めるので名前は書き込まない）
+- 領域の位置・形の編集: 領域ノードの作成者のみ（プロジェクトの owner も不可）。変えられるのは `selector`（と `updatedAt`）だけで、種類（点／ポリゴン／矩形）は不変。領域一覧の「位置・形を編集」から、2D は枠・頂点のドラッグ（頂点の追加・削除も可）、3D は点の置き直しとポリゴン頂点のドラッグ（モデル表面に沿う）。`updateRegionSelector`（`src/lib/services/regions.ts`）。座標の正は `regions` で、アノテーションに複製された `data.target.selector` は作成時点のまま（IIIF・RDF 出力とも `regions` を参照）。領域一覧には作成者・作成日・作成時のプロジェクトを出す。作成者名は作成時のプロジェクトのメンバー情報の `displayName` から引き（`CreatorName` コンポーネント・`fetchMemberDisplayName`。アノテーションの作成者も同じく所属プロジェクトから引いて表示）、そのプロジェクトのメンバーでなければ uid の先頭だけ（`regions` は誰でも読めるので名前は書き込まない）
 - 削除権限: アノテーションは作成者か、その `researchProjectId` のプロジェクトの owner。領域ノードは作成者か、領域の `researchProjectId`（作成時のプロジェクト）の owner。いずれも領域削除はアノテーション・TEI 参照が 0 件のときのみ
 
 Phase 1 / Phase 2 実装の経緯: [docs/projects-migration.md](docs/projects-migration.md)
