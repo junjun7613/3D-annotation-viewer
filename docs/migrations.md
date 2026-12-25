@@ -12,6 +12,10 @@
 | `backfill-region-project.ts` | regions に `researchProjectId` を付与（参照する最古のアノテ → 参照なしは同マニフェストのプロジェクトが一意ならそれ → `--orphan-pid=<pid> [--manifest=<url>]` で明示指定）。owner による領域削除のため | 2026-12-19 実行（194/197 件付与） |
 | `backup-firestore.ts` | 全コレクションのスナップショットを `.firestore-backups/` に保存 | 随時 |
 
+### 手作業でのデータ削除
+
+- 2026-12-25: 作成者（`creator`）が空の領域 `6bb0d55c-ff53-4e4f-b7fb-bdfe8e99bd2c` とアノテーション `fkgqdW4thwferjCYbrF4`（「あああ」、NDL 1307825）を Admin SDK で削除。2D エディタ開発中（2026-04-26）に作成者なしで保存されたテストデータで、`migrate-regions.ts` が空の creator を写し、`migrate-to-projects.ts` でメンバー 0 人の「Orphan Annotations (legacy)」に入っていたため UI から削除できなかった。他に参照なし。削除前のバックアップは `.firestore-backups/backup-2026-12-25T06-58-08-046Z/`
+
 ## migrate-tei-elements.ts
 
 ```bash

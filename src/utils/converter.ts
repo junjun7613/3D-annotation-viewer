@@ -135,9 +135,38 @@ export function createGeoFeatureFromWikidata(
   };
 }
 
+/** 元のマニフェストを取れなかったとき（API は 502 で返す） */
+export class UpstreamManifestError extends Error {
+  constructor(public manifestUrl: string, detail: string) {
+    super(`upstream manifest unavailable: ${manifestUrl} (${detail})`);
+    this.name = 'UpstreamManifestError';
+  }
+}
+
+/**
+ * 元の IIIF マニフェストを JSON で取得する。配信元（NDL など）がまれに空の本文や
+ * エラーを返すので、ステータスと本文を確かめ、短い間隔で数回やり直す。
+ */
+export async function fetchManifestJson(manifestUrl: string, attempts = 3): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  let detail = '';
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 300 * i));
+    try {
+      const res = await fetch(manifestUrl, { headers: { Accept: 'application/json, application/ld+json' } });
+      const text = await res.text();
+      if (!res.ok) { detail = `HTTP ${res.status}`; continue; }
+      if (!text.trim()) { detail = 'empty body'; continue; }
+      return JSON.parse(text);
+    } catch (e) {
+      detail = e instanceof Error ? e.message : String(e);
+    }
+  }
+  throw new UpstreamManifestError(manifestUrl, detail);
+}
+
 // マニフェストラベルを取得する共通関数
 export async function fetchManifestLabel(manifestUrl: string): Promise<{ label: string; data: unknown }> {
-  const data = await fetch(manifestUrl).then((res) => res.json());
+  const data = await fetchManifestJson(manifestUrl);
   const label =
     typeof data.label === 'string'
       ? data.label
@@ -771,7 +800,7 @@ export const downloadIIIFManifest = async (
   const newUrl = manifestUrl.split('/').slice(0, -1).join('/');
 
   // マニフェストを取得してラベルを取得
-  const data = await fetch(manifestUrl).then((res) => res.json());
+  const data = await fetchManifestJson(manifestUrl);
   const manifestLabel =
     typeof data.label === 'string'
       ? data.label

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuth } from 'firebase-admin/auth';
 import { db } from '@/lib/firebase/admin';
-import { downloadIIIFManifest, type ProjectInfo } from '@/utils/converter';
+import { downloadIIIFManifest, UpstreamManifestError, type ProjectInfo } from '@/utils/converter';
 import { NewAnnotation } from '@/types/main';
 import { decodeSlug, createSlug } from '@/utils/converter';
 
@@ -154,14 +154,27 @@ export async function GET(
   }
 
   const baseUrl = `${url.protocol}//${url.host}`;
-  const manfiestWithAnnotations = await downloadIIIFManifest(
-    manifestId,
-    annotations,
-    baseUrl,
-    objectMetadata,
-    regionsMap,
-    project
-  );
+  let manfiestWithAnnotations;
+  try {
+    manfiestWithAnnotations = await downloadIIIFManifest(
+      manifestId,
+      annotations,
+      baseUrl,
+      objectMetadata,
+      regionsMap,
+      project
+    );
+  } catch (e) {
+    // 元のマニフェストを取れないのは配信元の問題なので 502（ビューアには理由を返す）
+    if (e instanceof UpstreamManifestError) {
+      console.error(e.message);
+      return NextResponse.json(
+        { error: 'upstream_manifest_unavailable', manifest: manifestId, message: '元のマニフェストを取得できませんでした。しばらくしてから再読み込みしてください。' },
+        { status: 502, headers: CORS_HEADERS },
+      );
+    }
+    throw e;
+  }
 
   return NextResponse.json(manfiestWithAnnotations, { headers: CORS_HEADERS });
 }
