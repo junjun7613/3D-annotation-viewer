@@ -132,7 +132,7 @@ Object / Region どちらも**同一の 4 タブ構成**：
 
 ### Textual エディタ
 
-TEI XML と領域ノードのリンク管理。詳細: [docs/textual-editor.md](docs/textual-editor.md)
+TEI XML と領域ノードのリンク管理。**現在は導線を非表示**（`src/lib/features.ts` の `FEATURES.textualEditor`。ページは URL で開ける）。詳細: [docs/textual-editor.md](docs/textual-editor.md)
 
 ---
 

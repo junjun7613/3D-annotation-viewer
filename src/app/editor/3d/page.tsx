@@ -62,6 +62,7 @@ import { buildRegionPanel, fetchAnnotationTarget } from '@/lib/services/regionAn
 import { panelHeadingClass } from '@/app/components/panelStyles';
 import PolygonStyleControl from '@/app/components/PolygonStyleControl';
 import LightIntensityControl from '@/app/components/LightIntensityControl';
+import { FEATURES } from '@/lib/features';
 
 const Home: NextPage = () => {
   const [user] = useAuthState(auth);
@@ -1856,12 +1857,14 @@ const Home: NextPage = () => {
             <Link href="/about" className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors text-sm font-medium">
               About
             </Link>
-            <Link
-              href={`/editor/textual${manifestUrl ? `?manifest=${encodeURIComponent(manifestUrl)}${projectId ? `&pid=${projectId}` : ''}` : ''}`}
-              className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors text-sm font-medium"
-            >
-              Textual
-            </Link>
+            {FEATURES.textualEditor && (
+              <Link
+                href={`/editor/textual${manifestUrl ? `?manifest=${encodeURIComponent(manifestUrl)}${projectId ? `&pid=${projectId}` : ''}` : ''}`}
+                className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors text-sm font-medium"
+              >
+                Textual
+              </Link>
+            )}
             <ProjectSwitcher />
             <button
               type="button"

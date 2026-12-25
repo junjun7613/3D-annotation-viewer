@@ -63,6 +63,7 @@ import RegionAnnotationList from '@/app/components/RegionAnnotationList';
 import { canManageProject } from '@/lib/services/projects';
 import { buildRegionPanel, fetchAnnotationTarget } from '@/lib/services/regionAnnotations';
 import { panelHeadingClass } from '@/app/components/panelStyles';
+import { FEATURES } from '@/lib/features';
 
 // Display modes offered when the canvas has a Choice body. `single` is the
 // plain one-image view; the rest show a second choice over the first.
@@ -1981,12 +1982,14 @@ const Home: NextPage = () => {
             <Link href="/about" className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors text-sm font-medium">
               About
             </Link>
-            <Link
-              href={`/editor/textual${manifestUrl ? `?manifest=${encodeURIComponent(manifestUrl)}${projectId ? `&pid=${projectId}` : ''}` : ''}`}
-              className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors text-sm font-medium"
-            >
-              Textual
-            </Link>
+            {FEATURES.textualEditor && (
+              <Link
+                href={`/editor/textual${manifestUrl ? `?manifest=${encodeURIComponent(manifestUrl)}${projectId ? `&pid=${projectId}` : ''}` : ''}`}
+                className="text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors text-sm font-medium"
+              >
+                Textual
+              </Link>
+            )}
             <ProjectSwitcher />
             <button
               type="button"

@@ -27,6 +27,7 @@ import {
 import { objectMetadataService } from '@/lib/services/objectMetadata';
 import { detectManifestType, type ManifestType } from '@/utils/manifestType';
 import type { Project, ProjectRole, ProjectVisibility } from '@/types/main';
+import { FEATURES } from '@/lib/features';
 
 type ManifestRow = {
   manifestUrl: string;
@@ -507,12 +508,14 @@ export default function ProjectDetailPage() {
                           >
                             {m.type === '3d' ? '3D' : '2D'} エディタ
                           </button>
-                          <button
-                            onClick={() => openEditor(m.manifestUrl, 'textual')}
-                            className="px-3 py-1.5 text-xs bg-[var(--background)] border border-[var(--border)] text-[var(--text-primary)] rounded-md hover:border-[var(--primary)]"
-                          >
-                            Textual
-                          </button>
+                          {FEATURES.textualEditor && (
+                            <button
+                              onClick={() => openEditor(m.manifestUrl, 'textual')}
+                              className="px-3 py-1.5 text-xs bg-[var(--background)] border border-[var(--border)] text-[var(--text-primary)] rounded-md hover:border-[var(--primary)]"
+                            >
+                              Textual
+                            </button>
+                          )}
                           {manageable && (
                             <button
                               onClick={() => deleteManifest(m.manifestUrl, m.annotationCount)}
