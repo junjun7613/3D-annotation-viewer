@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useCallback, useState } from 'react';
 import OpenSeadragon from 'openseadragon';
+import { LuRotateCcw } from 'react-icons/lu';
 
 export interface Annotation2D {
   id: string;
@@ -1287,10 +1288,16 @@ export default function TwoDCanvas({
           type="button"
           onClick={() => setRotation(0)}
           disabled={rotation === 0}
-          className="px-1.5 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary-bg)] disabled:opacity-40"
-          title="回転を 0° に戻す"
+          className={`flex items-center gap-1 px-2 py-1 rounded-md border font-medium transition-colors ${
+            rotation === 0
+              ? 'border-[var(--border)] text-[var(--text-secondary)] opacity-50 cursor-default'
+              : 'border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)] hover:text-white'
+          }`}
+          title="元の角度（0°）に戻す"
+          aria-label="回転をリセット"
         >
-          0°
+          <LuRotateCcw className="w-3.5 h-3.5" />
+          リセット
         </button>
       </div>
 
