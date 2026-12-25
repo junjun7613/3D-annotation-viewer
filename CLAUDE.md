@@ -111,6 +111,7 @@ public/ontology/relation-hierarchy.json  # 関係性プロパティ階層
 - マーカークリック → 領域アノテーション一覧 → 選択 → 詳細
 - マーカー以外クリック → オブジェクトレベルアノテーション一覧 → 選択 → 詳細
 - 領域が重なっている位置のクリックは、その位置の全領域を `RegionPanelContent.overlapping` に入れ、領域一覧の上部で切り替えられる（2D は点の内外判定、3D はレイの当たりのうち見えている表面付近のもの）
+- 2D ビューアは左下のスライダーで表示を任意の角度に回転できる（OpenSeadragon の viewport 回転、`TwoDCanvas` の `rotation`）。表示だけの変換で、領域の座標は常に画像の座標で記録する（画面↔画像の変換は回転込みの `pointFromPixel` / `pixelFromPoint`）。矩形は回転中も画像の軸に沿った矩形として作られ、4 隅の多角形として描く。比較表示の B 側も同じ角度に合わせる
 - 3D マニフェストに 3D モデルを持つキャンバスが複数あれば、ビューア下部で切り替えられる（`ThreeCanvas` の `canvasIndex`）。シーンは使い回してモデルだけ読み直し、マーカーは表示中キャンバスの領域（`target_canvas` 一致）のみ。新規領域・アノテーションは表示中キャンバスに付く
 - ビューア左のアノテーション一覧（`AnnotationListDialog`）で選ぶと、詳細を開き、該当領域へ移動する（2D・3D ともキャンバスを切り替えたうえで、2D はズーム、3D は領域の保存視点 `camPos` へカメラ移動）。共通処理は `src/lib/services/regionAnnotations.ts`
 
@@ -186,6 +187,7 @@ annotation 本文は CommonMark + GFM の Markdown 文字列。`[label](#bib/<id
 - 領域マーカーはプロジェクト横断で表示、領域クリック時のアノテ一覧は現プロジェクトのみ
 - pid なし / 編集権限なしは読み取り専用モード（バナー表示 + 新規作成抑制）
 - 編集権限（共同編集）: 自プロジェクトのアノテーションは、そのプロジェクトの editor 以上なら作成者でなくても編集できる（viewer・他プロジェクトは不可）。`researchProjectId` / `creator` はルールで不変。`researchProjectId` のない旧データは作成者のみ
+- 領域の位置・形の編集: 領域ノードの作成者のみ（プロジェクトの owner も不可）。変えられるのは `selector`（と `updatedAt`）だけで、種類（点／ポリゴン／矩形）は不変。領域一覧の「位置・形を編集」から、2D は枠・頂点のドラッグ（頂点の追加・削除も可）、3D は点の置き直しとポリゴン頂点のドラッグ（モデル表面に沿う）。`updateRegionSelector`（`src/lib/services/regions.ts`）。座標の正は `regions` で、アノテーションに複製された `data.target.selector` は作成時点のまま（IIIF・RDF 出力とも `regions` を参照）。領域一覧には作成者・作成日・作成時のプロジェクトを出す。作成者名は作成時のプロジェクトのメンバー情報の `displayName` から引き（`fetchRegionCreatorName`）、そのプロジェクトのメンバーでなければ uid の先頭だけ（`regions` は誰でも読めるので名前は書き込まない）
 - 削除権限: アノテーションは作成者か、その `researchProjectId` のプロジェクトの owner。領域ノードは作成者か、領域の `researchProjectId`（作成時のプロジェクト）の owner。いずれも領域削除はアノテーション・TEI 参照が 0 件のときのみ
 
 Phase 1 / Phase 2 実装の経緯: [docs/projects-migration.md](docs/projects-migration.md)

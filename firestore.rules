@@ -173,8 +173,11 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isSignedIn()
                     && request.resource.data.creator == request.auth.uid;
-      // 座標は immutable
-      allow update: if false;
+      // 位置・形（selector）の編集は作成者のみ。種類と、それ以外の項目（creator・対象・プロジェクト）は不変
+      allow update: if isSignedIn()
+                    && request.auth.uid == resource.data.creator
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['selector', 'updatedAt'])
+                    && request.resource.data.selector.type == resource.data.selector.type;
       // 削除は creator か、領域を作成したプロジェクト（researchProjectId）の owner
       //   （アノテーション残存チェックはアプリ側で実施。researchProjectId のない旧データは creator のみ）
       allow delete: if isSignedIn()

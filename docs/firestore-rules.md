@@ -6,6 +6,8 @@
 >
 > 2026-12-19 デプロイ: タグ語彙（`tagVocabulary`）のルールと、owner による領域削除（`regions` の delete に「`researchProjectId` のプロジェクトの owner」を追加）を本番に反映。既存領域は `scripts/backfill-region-project.ts` で `researchProjectId` を付与済み（推定できなかった 3 件は creator のみ削除可）。
 >
+> 2026-12-25 デプロイ: `regions` の update を「作成者のみ・`selector` と `updatedAt` だけ・`selector.type` は不変」で許可（領域の位置・形の編集）。テストは `test/rules/firestore.test.ts`。
+>
 > 2026-12-19 デプロイ（2）: `test` の update を共同編集に合わせて整理。同プロジェクトの editor 以上なら作成者でなくても更新できる（従来どおり）が、`researchProjectId` と `creator` の書き換えは不可に。旧データ（`researchProjectId` なし）は creator のみで、`researchProjectId` を足すならそのプロジェクトの editor 以上。delete は作成者（そのプロジェクトの editor 以上）かプロジェクト owner のみに絞った（editor は他人のアノテを削除不可）。
 
 ## ルールテスト

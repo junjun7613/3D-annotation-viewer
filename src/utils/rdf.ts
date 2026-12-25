@@ -254,7 +254,9 @@ export function buildTurtle(
   manifestId: string,
   annotations: NewAnnotation[],
   objectMetadata: ObjectMetadata | null,
-  projects: Project[] = []
+  projects: Project[] = [],
+  /** regionId → regions のドキュメント。あれば領域の selector はこちらを使う（アノテーション内の複製より新しい） */
+  regionsMap?: Map<string, Record<string, unknown>>,
 ): string {
   const manifestBase = manifestId.split('/').slice(0, -1).join('/');
   const annoBase = `${manifestBase}/annotation`;
@@ -474,7 +476,8 @@ export function buildTurtle(
         const regionUri = `${annoBase}/region/${regionId}`;
         const source = ann.target_canvas ? `<${ann.target_canvas}>` : `<${ann.target_manifest}>`;
         const sel = (ann as unknown as Record<string, unknown>).data as { target?: { selector?: Record<string, unknown> } } | undefined;
-        const selector = sel?.target?.selector;
+        const regionSelector = regionsMap?.get(regionId)?.selector as Record<string, unknown> | undefined;
+        const selector = regionSelector ?? sel?.target?.selector;
         ttl += `\n<${regionUri}> a oa:SpecificResource, :TargetRegion ;\n`;
         ttl += `  oa:hasSource ${source} ;\n`;
         if (selector) {

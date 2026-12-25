@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { FaPlus, FaLink, FaTrashAlt } from 'react-icons/fa';
+import React, { useEffect, useState } from 'react';
+import { FaPlus, FaLink, FaTrashAlt, FaDrawPolygon } from 'react-icons/fa';
 import type { InfoPanelContent, AnnotationRelationType, AnnotationRelation } from '@/types/main';
 import ForeignProjectBadge from '@/app/components/ForeignProjectBadge';
+import { fetchRegionCreatorName } from '@/lib/services/regions';
 
 const RELATION_OPTIONS: { value: AnnotationRelationType; label: string; color: string }[] = [
   { value: 'supports',    label: '支持',  color: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' },
@@ -28,12 +29,44 @@ interface Props {
   overlapping?: { regionId: string; label: string; count: number }[];
   /** 重なり候補から別の領域を選んだとき */
   onSwitchRegion?: (regionId: string) => void;
+  /** 領域の位置・形を編集できる場合（領域の作成者本人）に true */
+  canEditGeometry?: boolean;
+  /** 「位置・形を編集」ボタン押下時 */
+  onEditGeometry?: () => void;
+  /** この領域を編集中 */
+  isEditingGeometry?: boolean;
+  /** 領域ノードの作成者 uid・作成日時・作成時のプロジェクト */
+  regionCreator?: string;
+  regionCreatedAt?: number;
+  regionProjectId?: string;
+  /** ログイン中のユーザー（作成者が本人なら「あなた」と出す） */
+  currentUid?: string | null;
 }
 
 export default function RegionAnnotationList({
   regionId, annotations, onSelect, onAddNew, onAddRelation, existingRelations = {}, currentProjectId = null,
   canDelete = false, onDeleteRegion, overlapping, onSwitchRegion,
+  canEditGeometry = false, onEditGeometry, isEditingGeometry = false,
+  regionCreator, regionCreatedAt, regionProjectId, currentUid = null,
 }: Props) {
+  // 作成者の表示名（作成時のプロジェクトのメンバーなら引ける。引けなければ uid の先頭）
+  const [creatorName, setCreatorName] = useState<string | null>(null);
+  useEffect(() => {
+    setCreatorName(null);
+    if (!regionCreator || regionCreator === currentUid) return;
+    let cancelled = false;
+    fetchRegionCreatorName(regionCreator, regionProjectId).then((name) => {
+      if (!cancelled) setCreatorName(name);
+    });
+    return () => { cancelled = true; };
+  }, [regionCreator, regionProjectId, currentUid]);
+  const isOwnRegion = !!regionCreator && regionCreator === currentUid;
+  const creatorLabel = !regionCreator
+    ? '不明'
+    : isOwnRegion
+    ? 'あなた'
+    : creatorName ?? `${regionCreator.slice(0, 8)}…`;
+
   const [relatingFrom, setRelatingFrom] = useState<string | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<AnnotationRelationType>('supports');
   const [relationComment, setRelationComment] = useState('');
@@ -56,8 +89,42 @@ export default function RegionAnnotationList({
         <div>
           <p className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">領域ノード</p>
           <p className="text-xs text-[var(--text-secondary)] font-mono mt-0.5 opacity-60">{regionId}</p>
+          <p className="flex flex-wrap items-center gap-1 text-xs text-[var(--text-secondary)] mt-1">
+            <span>作成者:</span>
+            <span
+              className={isOwnRegion ? 'font-semibold text-amber-700 dark:text-amber-300' : 'text-[var(--text-primary)]'}
+              title={regionCreator ? `uid: ${regionCreator}` : undefined}
+            >
+              {creatorLabel}
+            </span>
+            {regionCreatedAt && (
+              <>
+                <span className="opacity-40">·</span>
+                <span>{new Date(regionCreatedAt).toLocaleDateString('ja-JP', { year: 'numeric', month: 'short', day: 'numeric' })}</span>
+              </>
+            )}
+            {regionProjectId && regionProjectId !== currentProjectId && (
+              <ForeignProjectBadge projectId={regionProjectId} />
+            )}
+          </p>
+          {currentUid && regionCreator && !isOwnRegion && (
+            <p className="text-[11px] text-[var(--text-secondary)] opacity-70 mt-0.5">
+              位置・形の編集は作成者のみ
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
+          {canEditGeometry && onEditGeometry && (
+            <button
+              onClick={onEditGeometry}
+              disabled={isEditingGeometry}
+              title="この領域の位置・形を編集（領域の作成者のみ）"
+              className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20 disabled:opacity-50 transition-colors"
+            >
+              <FaDrawPolygon size={10} />
+              {isEditingGeometry ? '編集中' : '位置・形を編集'}
+            </button>
+          )}
           {annotations.length === 0 && canDelete && onDeleteRegion && (
             <button
               onClick={onDeleteRegion}

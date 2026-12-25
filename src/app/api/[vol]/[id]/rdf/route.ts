@@ -192,7 +192,20 @@ export async function GET(
     }
   }
 
-  const turtle = buildTurtle(manifestId, annotations, objectMetadata, projects);
+  // 領域ノードの座標は regions が正（領域の作成者が編集できる）。アノテーションに複製された
+  // selector は作成時点のまま古くなりうるので、RDF でも regions のものを使う。
+  const regionIds = [...new Set(
+    annotations.map((a) => (a as unknown as Record<string, unknown>).regionId as string | undefined).filter(Boolean)
+  )] as string[];
+  const regionsMap = new Map<string, Record<string, unknown>>();
+  if (regionIds.length > 0) {
+    const regionSnaps = await db.getAll(...regionIds.map((rid) => db.collection('regions').doc(rid)));
+    regionSnaps.forEach((snap) => {
+      if (snap.exists) regionsMap.set(snap.id, snap.data() as Record<string, unknown>);
+    });
+  }
+
+  const turtle = buildTurtle(manifestId, annotations, objectMetadata, projects, regionsMap);
 
   return new NextResponse(turtle, {
     status: 200,

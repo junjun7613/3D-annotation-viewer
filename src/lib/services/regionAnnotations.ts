@@ -47,7 +47,15 @@ export async function buildRegionPanel(
 ): Promise<RegionPanelContent> {
   const lists = await Promise.all(regionIds.map((rid) => fetchRegionAnnotations(rid, pid, showAllProjects)));
   const idx = Math.max(0, regionIds.indexOf(selectedRegionId));
-  const panel: RegionPanelContent = { regionId: regionIds[idx], annotations: lists[idx] };
+  const regionSnap = await getDoc(doc(db, 'regions', regionIds[idx]));
+  const r = regionSnap.exists() ? regionSnap.data() : undefined;
+  const panel: RegionPanelContent = {
+    regionId: regionIds[idx],
+    annotations: lists[idx],
+    ...(r?.creator ? { regionCreator: r.creator as string } : {}),
+    ...(r?.createdAt ? { regionCreatedAt: r.createdAt as number } : {}),
+    ...(r?.researchProjectId ? { regionProjectId: r.researchProjectId as string } : {}),
+  };
   if (regionIds.length > 1) {
     panel.overlapping = regionIds.map((rid, i) => ({
       regionId: rid,

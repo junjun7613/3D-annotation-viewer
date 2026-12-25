@@ -1,7 +1,7 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, updateDoc, where } from 'firebase/firestore';
 import db from '@/lib/firebase/firebase';
 import { encodeManifestUrl } from './objectMetadata';
-import type { TeiElementMappingMap } from '@/types/main';
+import type { Region, TeiElementMappingMap } from '@/types/main';
 
 export type DeleteRegionResult =
   | { ok: true }
@@ -47,3 +47,47 @@ export async function deleteRegionIfUnused(
   await deleteDoc(regionRef);
   return { ok: true };
 }
+
+export type UpdateRegionResult =
+  | { ok: true }
+  | { ok: false; reason: 'not_found' | 'forbidden' | 'type_mismatch' };
+
+/**
+ * 領域ノードの位置・形（selector）を更新する。領域の作成者のみ（Firestore ルールと一致）。
+ * 種類（点／ポリゴン／矩形）は変えられない。座標の正は regions で、アノテーションに複製された
+ * `data.target.selector` は作成時点のまま（IIIF・RDF 出力は regions を参照する）。
+ */
+export async function updateRegionSelector(
+  regionId: string,
+  uid: string,
+  selector: Region['selector'],
+): Promise<UpdateRegionResult> {
+  const regionRef = doc(db, 'regions', regionId);
+  const snap = await getDoc(regionRef);
+  if (!snap.exists()) return { ok: false, reason: 'not_found' };
+  const region = snap.data() as Partial<Region>;
+  if (region.creator !== uid) return { ok: false, reason: 'forbidden' };
+  if (region.selector?.type !== selector.type) return { ok: false, reason: 'type_mismatch' };
+  // Firestore は undefined を受け付けないので落とす
+  const clean = Object.fromEntries(Object.entries(selector).filter(([, v]) => v !== undefined));
+  await updateDoc(regionRef, { selector: clean, updatedAt: Date.now() });
+  return { ok: true };
+}
+
+/**
+ * 領域の作成者の表示名。作成時のプロジェクトのメンバー情報（displayName）から引く。
+ * 閲覧者がそのプロジェクトのメンバーでなければルールで読めないので null（名前は公開しない）。
+ */
+export async function fetchRegionCreatorName(creator: string, projectId: string | undefined): Promise<string | null> {
+  if (!projectId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'projects', projectId, 'members', creator));
+    return snap.exists() ? ((snap.data().displayName as string | undefined) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 領域ノードを編集できるか（作成者のみ） */
+export const canEditRegion = (region: { creator?: string } | null | undefined, uid: string | null | undefined) =>
+  !!uid && !!region && region.creator === uid;

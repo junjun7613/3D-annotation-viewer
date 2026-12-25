@@ -23,6 +23,7 @@ import { infoPanelAtom, regionPanelAtom } from '@/app/atoms/infoPanelAtom';
 import { v4 as uuidv4 } from 'uuid';
 import { buildDrapedPolygonGeometry } from '@/utils/drapePolygon';
 import { buildRegionPanel } from '@/lib/services/regionAnnotations';
+import type { Region } from '@/types/main';
 
 // ポリゴン領域のマテリアル。表面に沿わせたジオメトリでも残る微小な食い込みを
 // polygonOffset で手前に寄せる
@@ -64,7 +65,18 @@ interface ThreeCanvasProps {
   canvasIndex?: number;
   /** マニフェスト読み込み後、3D モデルを持つキャンバスの一覧を通知する */
   onCanvasesLoaded?: (canvases: ModelCanvas[]) => void;
+  /**
+   * 位置・形を編集中の領域。指定中は点なら置き直し、ポリゴンなら頂点のドラッグで変形でき、
+   * マーカーのクリック・新規作成は受け付けない。
+   */
+  editingRegionId?: string | null;
+  /** 編集の保存。selector は編集後のもの（種類は元のまま） */
+  onRegionEditSave?: (regionId: string, selector: Region['selector']) => Promise<void> | void;
+  onRegionEditCancel?: () => void;
 }
+
+/** 編集中のハンドル（頂点・点）の色 */
+const EDIT_COLOR = 0xf59e0b;
 
 /** 3D モデルを持つキャンバス（マニフェスト中の順） */
 export interface ModelCanvas {
@@ -138,6 +150,9 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   onObjectClick,
   canvasIndex = 0,
   onCanvasesLoaded,
+  editingRegionId = null,
+  onRegionEditSave,
+  onRegionEditCancel,
 }) => {
   //const canvasRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -234,6 +249,8 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const canvasesRef = useRef<ModelCanvas[]>([]);
   const loadCanvasRef = useRef<((index: number) => void) | null>(null);
   const latestRegionsRef = useRef<RegionDoc[]>([]);
+  const editingRegionIdRef = useRef<string | null>(editingRegionId);
+  useEffect(() => { editingRegionIdRef.current = editingRegionId; }, [editingRegionId]);
   const buildMarkersRef = useRef<((regions: RegionDoc[]) => void) | null>(null);
 
   // focusRegionId に対応するマーカーをハイライト（textual エディタ用）
@@ -738,6 +755,8 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
             const onMouseClick = (event: MouseEvent) => {
               if (event.target !== renderer.domElement) return;
+              // 領域の編集中は編集用の操作だけ（下の編集用 useEffect）
+              if (editingRegionIdRef.current) return;
               // マウスの位置を正規化
               const rect = renderer.domElement.getBoundingClientRect();
               mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -814,6 +833,7 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
             const onMouseDblClick = (event: MouseEvent) => {
               if (event.target !== renderer.domElement) return;
+              if (editingRegionIdRef.current) return;
               // マウスの位置を正規化
               const rect = renderer.domElement.getBoundingClientRect();
               mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -919,6 +939,7 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
             // 右クリックでポリゴンを確定
             const onContextMenu = (event: MouseEvent) => {
               event.preventDefault(); // デフォルトのコンテキストメニューを無効化
+              if (editingRegionIdRef.current) return;
 
               if (annotationModeRef.current && polygonVertices.current.length >= 3) {
                 // 最低3点以上でポリゴンを作成
@@ -1285,9 +1306,260 @@ const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     onCapture(dataUrl);
   }, [onCapture]);
 
+  // --- 領域の位置・形の編集（作成者のみ。権限は呼び出し側と Firestore ルールで確認） ---
+  const [editInfo, setEditInfo] = useState<{ kind: 'point' | 'polygon'; dirty: boolean } | null>(null);
+  const [editUseCurrentView, setEditUseCurrentView] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  /** 編集中の下書き（点の位置 or ポリゴンの頂点） */
+  const onRegionEditCancelRef = useRef(onRegionEditCancel);
+  useEffect(() => { onRegionEditCancelRef.current = onRegionEditCancel; }, [onRegionEditCancel]);
+  const editDraftRef = useRef<{ kind: 'point'; value: THREE.Vector3 } | { kind: 'polygon'; vertices: THREE.Vector3[] } | null>(null);
+
+  // 編集中は元のマーカーを隠す（regions の更新でマーカーが作り直されても隠し直す）
+  useEffect(() => {
+    [...spritesRef.current, ...polygonsRef.current].forEach((o) => {
+      if (o.userData?.regionId) o.visible = o.userData.regionId !== editingRegionId;
+    });
+  }, [editingRegionId, markersVersion]);
+
+  useEffect(() => {
+    setEditUseCurrentView(false);
+    setEditSaving(false);
+    if (!editingRegionId) { setEditInfo(null); editDraftRef.current = null; return; }
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const renderer = rendererRef.current;
+    const region = latestRegionsRef.current.find((r) => r.id === editingRegionId);
+    const sel = region?.selector;
+    if (!scene || !camera || !renderer || !sel) { setEditInfo(null); return; }
+
+    const group = new THREE.Group();
+    scene.add(group);
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const setRay = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+    };
+    /** モデル表面の点（作成時と同じく、カメラ側へ少し浮かせる） */
+    const surfacePoint = (clientX: number, clientY: number, lift: number) => {
+      if (!modelRef.current) return null;
+      setRay(clientX, clientY);
+      const hit = raycaster.intersectObject(modelRef.current, true)[0];
+      if (!hit) return null;
+      const dir = new THREE.Vector3();
+      camera.getWorldDirection(dir);
+      return hit.point.clone().add(dir.multiplyScalar(-lift));
+    };
+    const markDirty = () => setEditInfo((cur) => (cur && !cur.dirty ? { ...cur, dirty: true } : cur));
+    const cleanups: (() => void)[] = [];
+    /** 画面上の大きさを一定に保つ対象（距離に比例してスケール） */
+    const scaled: { obj: THREE.Object3D; k: number }[] = [];
+
+    if (sel.type === '3DSelector' && sel.value) {
+      // 点: クリック（ドラッグでない）した位置のモデル表面へ置き直す
+      const value = new THREE.Vector3(Number(sel.value[0]), Number(sel.value[1]), Number(sel.value[2]));
+      editDraftRef.current = { kind: 'point', value };
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 64;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.beginPath(); ctx.arc(32, 32, 24, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245,158,11,0.85)'; ctx.fill();
+        ctx.lineWidth = 6; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      }
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+      sprite.renderOrder = 1000;
+      sprite.position.copy(value);
+      group.add(sprite);
+      scaled.push({ obj: sprite, k: 0.04 });
+
+      let down: { x: number; y: number } | null = null;
+      const onDown = (e: PointerEvent) => { if (e.button === 0) down = { x: e.clientX, y: e.clientY }; };
+      const onUp = (e: PointerEvent) => {
+        if (!down || e.target !== renderer.domElement) { down = null; return; }
+        const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+        down = null;
+        if (moved > 4) return; // 視点の回転
+        const p = surfacePoint(e.clientX, e.clientY, 0.01);
+        if (!p) return;
+        value.copy(p);
+        sprite.position.copy(p);
+        markDirty();
+      };
+      renderer.domElement.addEventListener('pointerdown', onDown);
+      window.addEventListener('pointerup', onUp);
+      cleanups.push(() => {
+        renderer.domElement.removeEventListener('pointerdown', onDown);
+        window.removeEventListener('pointerup', onUp);
+      });
+      setEditInfo({ kind: 'point', dirty: false });
+    } else if (sel.type === 'PolygonSelector' && sel.area && sel.area.length >= 9) {
+      // ポリゴン: 頂点のハンドルをドラッグするとモデル表面に沿って動く
+      const vertices: THREE.Vector3[] = [];
+      for (let i = 0; i + 2 < sel.area.length; i += 3) {
+        vertices.push(new THREE.Vector3(Number(sel.area[i]), Number(sel.area[i + 1]), Number(sel.area[i + 2])));
+      }
+      editDraftRef.current = { kind: 'polygon', vertices };
+
+      const fillMat = new THREE.MeshBasicMaterial({ ...polygonMaterialParams, color: EDIT_COLOR, opacity: 0.3 });
+      const fill = new THREE.Mesh(buildDrapedPolygonGeometry(vertices, modelRef.current), fillMat);
+      group.add(fill);
+      const outline = new THREE.LineLoop(
+        new THREE.BufferGeometry().setFromPoints(vertices),
+        new THREE.LineBasicMaterial({ color: EDIT_COLOR, depthTest: false, transparent: true }),
+      );
+      outline.renderOrder = 999;
+      group.add(outline);
+      const handleGeo = new THREE.SphereGeometry(1, 16, 16);
+      const handleMat = new THREE.MeshBasicMaterial({ color: EDIT_COLOR, depthTest: false, transparent: true, opacity: 0.95 });
+      const handles = vertices.map((v, i) => {
+        const h = new THREE.Mesh(handleGeo, handleMat);
+        h.position.copy(v);
+        h.renderOrder = 1000;
+        h.userData = { vertexIndex: i };
+        group.add(h);
+        scaled.push({ obj: h, k: 0.012 });
+        return h;
+      });
+
+      let rebuildQueued = false;
+      const rebuild = () => {
+        if (rebuildQueued) return;
+        rebuildQueued = true;
+        requestAnimationFrame(() => {
+          rebuildQueued = false;
+          fill.geometry.dispose();
+          fill.geometry = buildDrapedPolygonGeometry(vertices, modelRef.current);
+          outline.geometry.dispose();
+          outline.geometry = new THREE.BufferGeometry().setFromPoints(vertices);
+        });
+      };
+
+      let dragIndex: number | null = null;
+      const onDown = (e: PointerEvent) => {
+        if (e.button !== 0) return;
+        setRay(e.clientX, e.clientY);
+        const hit = raycaster.intersectObjects(handles, false)[0];
+        if (!hit) return;
+        dragIndex = hit.object.userData.vertexIndex as number;
+        // 視点の回転を止めて頂点だけ動かす
+        if (controlsRef.current) controlsRef.current.enabled = false;
+        e.stopPropagation();
+      };
+      const onMove = (e: PointerEvent) => {
+        if (dragIndex === null) return;
+        const p = surfacePoint(e.clientX, e.clientY, 0.005);
+        if (!p) return;
+        vertices[dragIndex].copy(p);
+        handles[dragIndex].position.copy(p);
+        rebuild();
+        markDirty();
+      };
+      const onUp = () => {
+        if (dragIndex === null) return;
+        dragIndex = null;
+        if (controlsRef.current) controlsRef.current.enabled = true;
+      };
+      // OrbitControls より先に受け取る（capture）
+      renderer.domElement.addEventListener('pointerdown', onDown, { capture: true });
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      cleanups.push(() => {
+        renderer.domElement.removeEventListener('pointerdown', onDown, { capture: true });
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        if (controlsRef.current) controlsRef.current.enabled = true;
+        handleGeo.dispose();
+        handleMat.dispose();
+      });
+      setEditInfo({ kind: 'polygon', dirty: false });
+    } else {
+      setEditInfo(null);
+    }
+
+    // ハンドルの見かけの大きさをカメラ距離に合わせる
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      scaled.forEach(({ obj, k }) => {
+        const d = camera.position.distanceTo(obj.position);
+        obj.scale.setScalar(d * k);
+      });
+    };
+    tick();
+
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onRegionEditCancelRef.current?.(); };
+    window.addEventListener('keydown', onKey);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+      cleanups.forEach((fn) => fn());
+      scene.remove(group);
+      group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        const mat = (m as { material?: THREE.Material | THREE.Material[] }).material;
+        (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => {
+          (x as THREE.SpriteMaterial).map?.dispose();
+          x.dispose();
+        });
+      });
+      editDraftRef.current = null;
+    };
+  }, [editingRegionId]);
+
+  const saveRegionEdit = async () => {
+    const draft = editDraftRef.current;
+    const region = latestRegionsRef.current.find((r) => r.id === editingRegionId);
+    const camera = cameraRef.current;
+    if (!editingRegionId || !draft || !region || editSaving) return;
+    const camPos: [number, number, number] | undefined = editUseCurrentView && camera
+      ? [camera.position.x, camera.position.y, camera.position.z]
+      : region.selector.camPos;
+    const selector: Region['selector'] = draft.kind === 'point'
+      ? { ...region.selector, value: [draft.value.x, draft.value.y, draft.value.z], camPos }
+      : { ...region.selector, area: draft.vertices.flatMap((v) => [v.x, v.y, v.z]), camPos };
+    setEditSaving(true);
+    try {
+      await onRegionEditSave?.(editingRegionId, selector);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <canvas id="canvas" style={{ width: '100%', height: '100%', display: 'block' }} />
+      {editingRegionId && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-3 max-w-[95%] bg-[var(--card-bg)]/95 backdrop-blur-sm border border-amber-400 rounded-lg px-4 py-2 text-sm shadow">
+          <span className="text-[var(--text-secondary)]">
+            {!editInfo
+              ? 'この領域は表示中のキャンバスにありません'
+              : editInfo.kind === 'point'
+              ? 'モデル上をクリックした位置へ点を移動します'
+              : '頂点（橙の球）をドラッグすると、モデル表面に沿って動きます'}
+          </span>
+          {editInfo && (
+            <label className="flex items-center gap-1 text-xs text-[var(--text-secondary)]" title="領域へ移動するときの視点（camPos）">
+              <input type="checkbox" checked={editUseCurrentView} onChange={(e) => setEditUseCurrentView(e.target.checked)} />
+              今の視点を保存視点にする
+            </label>
+          )}
+          <button type="button" onClick={() => onRegionEditCancel?.()}
+            className="px-3 py-1 text-xs rounded-md border border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--secondary-bg)]">
+            キャンセル
+          </button>
+          <button type="button" onClick={saveRegionEdit}
+            disabled={!editInfo || (!editInfo.dirty && !editUseCurrentView) || editSaving}
+            className="px-3 py-1 text-xs rounded-md bg-amber-500 text-white hover:opacity-90 disabled:opacity-50">
+            {editSaving ? '保存中…' : '保存'}
+          </button>
+        </div>
+      )}
       {onCapture && (
         <button
           onClick={handleCapture}

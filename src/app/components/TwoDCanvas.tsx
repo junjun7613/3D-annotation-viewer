@@ -48,6 +48,21 @@ const boundsOf = (a: Annotation2D): { x: number; y: number; w: number; h: number
   return null;
 };
 
+/** 矩形の 4 隅（正規化座標、時計回り）。回転した画面では多角形として描く */
+const rectCorners = (a: { x?: number; y?: number; width?: number; height?: number }): { x: number; y: number }[] | null => {
+  if (a.x == null || a.y == null || a.width == null || a.height == null) return null;
+  return [
+    { x: a.x, y: a.y }, { x: a.x + a.width, y: a.y },
+    { x: a.x + a.width, y: a.y + a.height }, { x: a.x, y: a.y + a.height },
+  ];
+};
+
+/** 表示の回転（度）を -180〜180 に丸める */
+const normalizeDegrees = (d: number) => {
+  const r = ((d + 180) % 360 + 360) % 360 - 180;
+  return Object.is(r, -0) ? 0 : r;
+};
+
 /** 正規化座標での面積（重なり候補を小さい順に並べるため） */
 const areaOf = (a: Annotation2D): number => {
   if (a.kind === 'rect') return (a.width ?? 0) * (a.height ?? 0);
@@ -190,7 +205,23 @@ interface TwoDCanvasProps {
   flyToRegion?: { regionId: string; canvasId?: string | null; nonce: number } | null;
   onObjectClick?: () => void;
   onCanvasesLoaded?: (canvases: CanvasInfo[]) => void;
+  /**
+   * 位置・形を編集中の領域（annotations の id）。指定中はその領域をハンドル付きで表示し、
+   * 他の領域のクリック・新規作成・オブジェクト選択は受け付けない。
+   */
+  editingRegionId?: string | null;
+  /** 編集の保存。shape は編集後の形（種類は元のまま） */
+  onRegionEditSave?: (regionId: string, shape: Annotation2D) => Promise<void> | void;
+  onRegionEditCancel?: () => void;
 }
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** 編集中の領域のドラッグ操作 */
+type EditDrag =
+  | { kind: 'move'; start: { x: number; y: number }; orig: Annotation2D }
+  | { kind: 'corner'; fixed: { x: number; y: number } }
+  | { kind: 'vertex'; index: number };
 
 export default function TwoDCanvas({
   manifestUrl,
@@ -213,6 +244,9 @@ export default function TwoDCanvas({
   flyToRegion = null,
   onObjectClick,
   onCanvasesLoaded,
+  editingRegionId = null,
+  onRegionEditSave,
+  onRegionEditCancel,
 }: TwoDCanvasProps) {
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const osdContainerRef = useRef<HTMLDivElement>(null);
@@ -268,11 +302,19 @@ export default function TwoDCanvas({
 
   const compareActive = compareMode !== 'single';
 
-  // Rect drag state (pixel coords relative to OSD viewer element)
-  const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  const dragStartPixel = useRef<{ x: number; y: number } | null>(null);
+  // 表示の回転（度）。表示だけの変換で、領域の座標は常に画像の座標で記録する
+  const [rotation, setRotation] = useState(0);
+  const rotationRef = useRef(0);
+  useEffect(() => {
+    rotationRef.current = rotation;
+    viewerRef.current?.viewport.setRotation(rotation, true);
+  }, [rotation]);
 
-  // Polygon in-progress points (normalized) + preview pixel positions
+  // Rect drag state. 画像の正規化座標で持つ（回転中も画像の軸に沿った矩形になる）
+  const [dragRect, setDragRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const dragStartNorm = useRef<{ x: number; y: number } | null>(null);
+
+  // Polygon in-progress points (normalized)。プレビューも正規化座標
   const polygonPointsRef = useRef<{ x: number; y: number }[]>([]);
   const [polygonPreview, setPolygonPreview] = useState<{ x: number; y: number }[]>([]);
 
@@ -287,6 +329,8 @@ export default function TwoDCanvas({
   useEffect(() => { onPolygonAnnotationRef.current = onPolygonAnnotation; }, [onPolygonAnnotation]);
   useEffect(() => { onObjectClickRef.current = onObjectClick; }, [onObjectClick]);
   useEffect(() => { onCanvasesLoadedRef.current = onCanvasesLoaded; }, [onCanvasesLoaded]);
+  const editingRegionIdRef = useRef(editingRegionId);
+  useEffect(() => { editingRegionIdRef.current = editingRegionId; }, [editingRegionId]);
 
   // The viewport sync handler is registered once but must see the live compare
   // settings, so they are mirrored into refs (as with annotationMode above).
@@ -297,7 +341,7 @@ export default function TwoDCanvas({
 
   // Reset in-progress state when mode changes
   useEffect(() => {
-    dragStartPixel.current = null;
+    dragStartNorm.current = null;
     setDragRect(null);
     polygonPointsRef.current = [];
     setPolygonPreview([]);
@@ -308,7 +352,8 @@ export default function TwoDCanvas({
     const item = viewer.world.getItemAt(0);
     if (!item) return null;
     const imgSize = item.getContentSize();
-    const vp = viewer.viewport.pointFromPixel(px);
+    // 表示中（current）の位置・回転で逆変換する（toPixel と揃える）
+    const vp = viewer.viewport.pointFromPixel(px, true);
     const ip = viewer.viewport.viewportToImageCoordinates(vp);
     return { nx: ip.x / imgSize.x, ny: ip.y / imgSize.y };
   }, []);
@@ -333,6 +378,10 @@ export default function TwoDCanvas({
       navigationControlAnchor: OpenSeadragon.ControlAnchor.TOP_RIGHT,
       gestureSettingsMouse: { clickToZoom: false },
       animationTime: 0.3,
+      // 既定の WebGL 描画は、CORS ヘッダのない外部 IIIF 画像でテクスチャを作れず canvas 描画に
+      // 切り替わるが、その後ビューが動くまで描き直さないため初期表示が空になる。最初から canvas
+      // 描画にする（回転にも対応している）
+      drawer: 'canvas',
     });
     viewerRef.current = viewer;
 
@@ -358,39 +407,41 @@ export default function TwoDCanvas({
     }
 
     // --- Rect mode: press → drag → drag-end ---
+    // 始点・終点は画像の正規化座標に直してから矩形にする。画面が回転していても、
+    // 記録される矩形は画像の軸に沿ったもの（プレビューも同じ矩形を回転して描く）。
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     viewer.addHandler('canvas-press', (event: any) => {
+      if (editingRegionIdRef.current) return;
       if (annotationModeRef.current !== 'rect') return;
-      dragStartPixel.current = { x: event.position.x, y: event.position.y };
+      const n = toNorm(viewer, event.position);
+      dragStartNorm.current = n ? { x: n.nx, y: n.ny } : null;
+    });
+
+    const rectFrom = (a: { x: number; y: number }, b: { x: number; y: number }) => ({
+      x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y),
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     viewer.addHandler('canvas-drag', (event: any) => {
-      if (annotationModeRef.current !== 'rect' || !dragStartPixel.current) return;
+      if (annotationModeRef.current !== 'rect' || !dragStartNorm.current) return;
       event.preventDefaultAction = true;
-      const { x: sx, y: sy } = dragStartPixel.current;
-      const { x: ex, y: ey } = event.position;
-      setDragRect({ x: Math.min(sx, ex), y: Math.min(sy, ey), w: Math.abs(ex - sx), h: Math.abs(ey - sy) });
+      const e = toNorm(viewer, event.position);
+      if (e) setDragRect(rectFrom(dragStartNorm.current, { x: e.nx, y: e.ny }));
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     viewer.addHandler('canvas-drag-end', (event: any) => {
-      if (annotationModeRef.current !== 'rect' || !dragStartPixel.current) return;
+      if (annotationModeRef.current !== 'rect' || !dragStartNorm.current) return;
       event.preventDefaultAction = true;
 
-      const s = toNorm(viewer, new OpenSeadragon.Point(dragStartPixel.current.x, dragStartPixel.current.y));
-      const e = toNorm(viewer, new OpenSeadragon.Point(event.position.x, event.position.y));
-
-      if (s && e) {
-        const x = Math.min(s.nx, e.nx);
-        const y = Math.min(s.ny, e.ny);
-        const w = Math.abs(e.nx - s.nx);
-        const h = Math.abs(e.ny - s.ny);
-        if (w > 0.005 && h > 0.005) {
-          onRectAnnotationRef.current?.(x, y, w, h, canvasIdRef.current);
+      const e = toNorm(viewer, event.position);
+      if (e) {
+        const r = rectFrom(dragStartNorm.current, { x: e.nx, y: e.ny });
+        if (r.w > 0.005 && r.h > 0.005) {
+          onRectAnnotationRef.current?.(r.x, r.y, r.w, r.h, canvasIdRef.current);
         }
       }
-      dragStartPixel.current = null;
+      dragStartNorm.current = null;
       setDragRect(null);
     });
 
@@ -398,6 +449,7 @@ export default function TwoDCanvas({
     // None mode: quick click on empty area → object-level select
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     viewer.addHandler('canvas-click', (event: any) => {
+      if (editingRegionIdRef.current) return;
       if (annotationModeRef.current === 'none') {
         if (event.quick) onObjectClickRef.current?.();
         return;
@@ -406,20 +458,13 @@ export default function TwoDCanvas({
       const norm = toNorm(viewer, event.position);
       if (!norm) return;
       polygonPointsRef.current.push({ x: norm.nx, y: norm.ny });
-      // Update pixel preview
-      const px = polygonPointsRef.current.map(p => {
-        const item = viewer.world.getItemAt(0);
-        if (!item) return { x: 0, y: 0 };
-        const imgSize = item.getContentSize();
-        const vp = viewer.viewport.imageToViewportCoordinates(p.x * imgSize.x, p.y * imgSize.y);
-        const pxPt = viewer.viewport.viewportToViewerElementCoordinates(vp);
-        return { x: pxPt.x, y: pxPt.y };
-      });
-      setPolygonPreview(px);
+      // プレビューは正規化座標で持ち、描画時に画面座標へ直す（ズーム・回転に追従）
+      setPolygonPreview([...polygonPointsRef.current]);
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     viewer.addHandler('canvas-double-click', () => {
+      if (editingRegionIdRef.current) return;
       if (annotationModeRef.current !== 'polygon') return;
       const pts = polygonPointsRef.current;
       if (pts.length >= 3) {
@@ -500,6 +545,8 @@ export default function TwoDCanvas({
       canvasIdRef.current = canvasId;
       viewer.addOnceHandler('open', () => {
         loadedCanvasIdRef.current = canvasId;
+        // キャンバスを切り替えても回転は保つ
+        viewer.viewport.setRotation(rotationRef.current, true);
         tryFly();
       });
 
@@ -603,16 +650,26 @@ export default function TwoDCanvas({
     const itemB = viewerB.world.getItemAt(0);
     if (!itemA || !itemB) return;
 
+    // A が回転していれば B も同じ角度にする。どちらも表示領域の中心まわりに回るので、
+    // 以下の位置合わせは回転前の画面座標（NoRotate）で行えばよい。
+    const degrees = viewerA.viewport.getRotation(true);
+    if (viewerB.viewport.getRotation(true) !== degrees) viewerB.viewport.setRotation(degrees, true);
+
     const sizeA = itemA.getContentSize();
-    // Where A's image corners sit in container pixels right now.
-    const tl = viewerA.viewport.pixelFromPoint(itemA.imageToViewportCoordinates(0, 0), true);
-    const br = viewerA.viewport.pixelFromPoint(
+    // Where A's image corners sit in container pixels right now (before rotation).
+    const tl = viewerA.viewport.pixelFromPointNoRotate(itemA.imageToViewportCoordinates(0, 0), true);
+    const br = viewerA.viewport.pixelFromPointNoRotate(
       itemA.imageToViewportCoordinates(sizeA.x, sizeA.y), true,
     );
     if (!isFinite(tl.x) || !isFinite(br.x) || br.x === tl.x || br.y === tl.y) return;
 
-    // Magnify about the lens so the point under the cursor stays put.
-    const about = lens ?? { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 };
+    // Magnify about the lens so the point under the cursor stays put. The lens is
+    // a point on the (rotated) screen, so take it back to unrotated pixels first.
+    const containerA = viewerA.viewport.getContainerSize();
+    const lensUnrotated = lens && degrees
+      ? new OpenSeadragon.Point(lens.x, lens.y).rotate(-degrees, new OpenSeadragon.Point(containerA.x / 2, containerA.y / 2))
+      : lens;
+    const about = lensUnrotated ?? { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 };
     const left = about.x + (tl.x - about.x) * zoom;
     const top = about.y + (tl.y - about.y) * zoom;
     const widthPx = (br.x - tl.x) * zoom;
@@ -659,6 +716,8 @@ export default function TwoDCanvas({
       showNavigationControl: false,
       showNavigator: false,
       mouseNavEnabled: false,
+      drawer: 'canvas', // A と同じ理由
+
       // A drives B's size, so B must not poll the container on its own frame.
       autoResize: false,
       // B has no springs of its own; it snaps to whatever A reports.
@@ -811,6 +870,7 @@ export default function TwoDCanvas({
     // クリック位置に重なっている全領域を求めて通知する
     const handleClick = (e: MouseEvent, clickedId: string) => {
       e.stopPropagation();
+      if (editingRegionId) return;
       const r = overlayRef.current?.getBoundingClientRect();
       const norm = r ? toNorm(viewer, new OpenSeadragon.Point(e.clientX - r.left, e.clientY - r.top)) : null;
       const others = norm
@@ -823,47 +883,220 @@ export default function TwoDCanvas({
     };
 
     annotations.forEach((anno) => {
+      // 編集中の領域は編集レイヤー（下の JSX）で描く
+      if (anno.id === editingRegionId) return;
       const isFocused = anno.id === focusAnnotationId;
       const color = isFocused ? '#2563eb' : '#3b82f6';
       const fill  = isFocused ? 'rgba(59,130,246,0.25)' : 'rgba(59,130,246,0.12)';
 
-      if (anno.kind === 'rect' && anno.x != null && anno.y != null && anno.width != null && anno.height != null) {
-        const pxTL = toPixel(viewer, anno.x, anno.y);
-        const pxBR = toPixel(viewer, anno.x + anno.width, anno.y + anno.height);
-        if (!pxTL || !pxBR) return;
-        const el = document.createElement('div');
-        el.style.cssText = [
-          'position:absolute',
-          `left:${pxTL.x}px`, `top:${pxTL.y}px`,
-          `width:${pxBR.x - pxTL.x}px`, `height:${pxBR.y - pxTL.y}px`,
-          `background:${fill}`, `border:2px solid ${color}`,
-          'border-radius:2px', 'cursor:pointer', 'pointer-events:all', 'box-sizing:border-box',
-        ].join(';');
-        el.title = anno.label;
-        el.addEventListener('click', (e) => handleClick(e, anno.id));
-        overlayRef.current?.appendChild(el);
-
-      } else if (anno.kind === 'polygon' && anno.points && anno.points.length >= 3) {
+      // 矩形も 4 隅を画面座標に直して多角形で描く（画面が回転していても画像に沿う）
+      const pts = anno.kind === 'rect'
+        ? rectCorners(anno)
+        : anno.kind === 'polygon' && anno.points && anno.points.length >= 3 ? anno.points : null;
+      if (pts) {
         const svgNS = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(svgNS, 'svg');
         svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;';
         const poly = document.createElementNS(svgNS, 'polygon');
-        const pts = anno.points.map(p => {
+        poly.setAttribute('points', pts.map((p) => {
           const px = toPixel(viewer, p.x, p.y);
           return px ? `${px.x},${px.y}` : '0,0';
-        });
-        poly.setAttribute('points', pts.join(' '));
+        }).join(' '));
         poly.setAttribute('fill', fill);
         poly.setAttribute('stroke', color);
         poly.setAttribute('stroke-width', '2');
+        poly.setAttribute('stroke-linejoin', 'round');
         poly.style.pointerEvents = 'all';
         poly.style.cursor = 'pointer';
+        const title = document.createElementNS(svgNS, 'title');
+        title.textContent = anno.label;
+        poly.appendChild(title);
         poly.addEventListener('click', (e) => handleClick(e, anno.id));
         svg.appendChild(poly);
         overlayRef.current?.appendChild(svg);
       }
     });
-  }, [annotations, annotationsVisible, focusAnnotationId, onAnnotationClick, toPixel, toNorm]);
+  }, [annotations, annotationsVisible, focusAnnotationId, onAnnotationClick, toPixel, toNorm, editingRegionId]);
+
+  // --- 領域の位置・形の編集 ---
+  const [editDraft, setEditDraft] = useState<Annotation2D | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  /** ビューポートが動いたらハンドルの画面位置を描き直す */
+  const [, setViewTick] = useState(0);
+  const editDragRef = useRef<EditDrag | null>(null);
+
+  // 編集開始時に元の形を下書きにする（編集中に元データが更新されても下書きは保つ）
+  useEffect(() => {
+    if (!editingRegionId) { setEditDraft(null); return; }
+    const anno = annotationsRef.current.find((a) => a.id === editingRegionId);
+    setEditDraft(anno ? { ...anno, points: anno.points?.map((p) => ({ ...p })) } : null);
+    setEditSaving(false);
+  }, [editingRegionId]);
+
+  // 画面座標を React で描いているもの（編集ハンドル・作成中のポリゴン・矩形のプレビュー）は
+  // ズーム・パン・回転のたびに描き直す
+  const needsViewTick = !!editingRegionId || polygonPreview.length > 0 || !!dragRect;
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !needsViewTick) return;
+    const tick = () => setViewTick((n) => n + 1);
+    viewer.addHandler('update-viewport', tick);
+    return () => { viewer.removeHandler('update-viewport', tick); };
+  }, [needsViewTick]);
+
+  // Esc でキャンセル
+  useEffect(() => {
+    if (!editingRegionId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onRegionEditCancel?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingRegionId, onRegionEditCancel]);
+
+  const normFromClient = useCallback((clientX: number, clientY: number) => {
+    const viewer = viewerRef.current;
+    const r = overlayRef.current?.getBoundingClientRect();
+    if (!viewer || !r) return null;
+    const n = toNorm(viewer, new OpenSeadragon.Point(clientX - r.left, clientY - r.top));
+    return n ? { x: clamp01(n.nx), y: clamp01(n.ny) } : null;
+  }, [toNorm]);
+
+  const startEditDrag = useCallback((e: React.PointerEvent, drag: EditDrag) => {
+    e.preventDefault();
+    e.stopPropagation();
+    editDragRef.current = drag;
+    const move = (ev: PointerEvent) => {
+      const d = editDragRef.current;
+      const p = normFromClient(ev.clientX, ev.clientY);
+      if (!d || !p) return;
+      setEditDraft((cur) => {
+        if (!cur) return cur;
+        if (d.kind === 'vertex' && cur.points) {
+          const points = cur.points.map((q, i) => (i === d.index ? p : q));
+          return { ...cur, points };
+        }
+        if (d.kind === 'corner') {
+          return {
+            ...cur,
+            x: Math.min(d.fixed.x, p.x), y: Math.min(d.fixed.y, p.y),
+            width: Math.abs(p.x - d.fixed.x), height: Math.abs(p.y - d.fixed.y),
+          };
+        }
+        if (d.kind === 'move') {
+          const o = d.orig;
+          const b = boundsOf(o);
+          if (!b) return cur;
+          // 画像の外にはみ出さない範囲で平行移動
+          const dx = Math.min(1 - (b.x + b.w), Math.max(-b.x, p.x - d.start.x));
+          const dy = Math.min(1 - (b.y + b.h), Math.max(-b.y, p.y - d.start.y));
+          if (o.kind === 'rect') return { ...cur, x: (o.x ?? 0) + dx, y: (o.y ?? 0) + dy };
+          return { ...cur, points: o.points?.map((q) => ({ x: q.x + dx, y: q.y + dy })) };
+        }
+        return cur;
+      });
+    };
+    const up = () => {
+      editDragRef.current = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }, [normFromClient]);
+
+  const editDraftValid = !!editDraft && (
+    editDraft.kind === 'rect'
+      ? (editDraft.width ?? 0) > 0.005 && (editDraft.height ?? 0) > 0.005
+      : (editDraft.points?.length ?? 0) >= 3
+  );
+
+  const saveEdit = async () => {
+    if (!editingRegionId || !editDraft || !editDraftValid || editSaving) return;
+    setEditSaving(true);
+    try {
+      await onRegionEditSave?.(editingRegionId, editDraft);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  /** 編集レイヤー（ハンドル・下書きの形）。画面座標はレンダーごとに計算する */
+  const renderEditLayer = () => {
+    const viewer = viewerRef.current;
+    if (!viewer || !editDraft || !viewer.world.getItemCount()) return null;
+    const px = (x: number, y: number) => toPixel(viewer, x, y) ?? { x: 0, y: 0 };
+    const handle = (key: string, x: number, y: number, onDown: (e: React.PointerEvent) => void, opts: { small?: boolean; title?: string; onDouble?: () => void; cursor?: string } = {}) => {
+      const p = px(x, y);
+      return (
+        <circle
+          key={key}
+          cx={p.x}
+          cy={p.y}
+          r={opts.small ? 4 : 6}
+          fill={opts.small ? 'rgba(255,255,255,0.85)' : '#f59e0b'}
+          stroke={opts.small ? '#f59e0b' : 'white'}
+          strokeWidth={2}
+          style={{ pointerEvents: 'all', cursor: opts.cursor ?? 'grab' }}
+          onPointerDown={onDown}
+          onDoubleClick={(e) => { e.stopPropagation(); opts.onDouble?.(); }}
+        >
+          {opts.title && <title>{opts.title}</title>}
+        </circle>
+      );
+    };
+    const moveDown = (e: React.PointerEvent) => {
+      const p = normFromClient(e.clientX, e.clientY);
+      if (p) startEditDrag(e, { kind: 'move', start: p, orig: editDraft });
+    };
+    const shapeStyle = { pointerEvents: 'all' as const, cursor: 'move' };
+
+    if (editDraft.kind === 'rect') {
+      const x = editDraft.x ?? 0, y = editDraft.y ?? 0, w = editDraft.width ?? 0, h = editDraft.height ?? 0;
+      const corners = rectCorners({ x, y, width: w, height: h }) ?? [];
+      // 角の向きは画面の回転で変わるので、リサイズのカーソルは汎用のものにする
+      return (
+        <>
+          <polygon points={corners.map((c) => { const p = px(c.x, c.y); return `${p.x},${p.y}`; }).join(' ')}
+            fill="rgba(245,158,11,0.18)" stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 3"
+            style={shapeStyle} onPointerDown={moveDown} />
+          {corners.map((c, i) => handle(`c${i}`, c.x, c.y,
+            (e) => startEditDrag(e, { kind: 'corner', fixed: corners[(i + 2) % 4] }),
+            { cursor: 'crosshair' }))}
+        </>
+      );
+    }
+
+    const pts = editDraft.points ?? [];
+    return (
+      <>
+        <polygon points={pts.map((q) => { const p = px(q.x, q.y); return `${p.x},${p.y}`; }).join(' ')}
+          fill="rgba(245,158,11,0.18)" stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 3"
+          style={shapeStyle} onPointerDown={moveDown} />
+        {/* 辺の中点: ドラッグすると頂点を追加 */}
+        {pts.map((q, i) => {
+          const n = pts[(i + 1) % pts.length];
+          const mx = (q.x + n.x) / 2, my = (q.y + n.y) / 2;
+          return handle(`m${i}`, mx, my, (e) => {
+            setEditDraft((cur) => {
+              if (!cur?.points) return cur;
+              const points = [...cur.points];
+              points.splice(i + 1, 0, { x: mx, y: my });
+              return { ...cur, points };
+            });
+            startEditDrag(e, { kind: 'vertex', index: i + 1 });
+          }, { small: true, title: 'ドラッグで頂点を追加', cursor: 'copy' });
+        })}
+        {pts.map((q, i) => handle(`v${i}`, q.x, q.y,
+          (e) => startEditDrag(e, { kind: 'vertex', index: i }),
+          {
+            title: 'ドラッグで移動・ダブルクリックで削除',
+            onDouble: () => setEditDraft((cur) =>
+              cur?.points && cur.points.length > 3
+                ? { ...cur, points: cur.points.filter((_, k) => k !== i) }
+                : cur),
+          }))}
+      </>
+    );
+  };
 
   useEffect(() => {
     if (!viewerRef.current) return;
@@ -917,7 +1150,8 @@ export default function TwoDCanvas({
     // `isolate` makes this a stacking context, so the z-indexes below are
     // resolved among themselves and cannot rise above the page's own chrome
     // (the canvas / compare switcher) that is layered over this component.
-    <div ref={rootRef} className="relative isolate w-full h-full bg-gray-900" style={{ cursor }}>
+    // overflow-hidden: 領域の SVG は overflow:visible なので、拡大時にビューアの枠の外へ描かれないよう切る
+    <div ref={rootRef} className="relative isolate overflow-hidden w-full h-full bg-gray-900" style={{ cursor }}>
       {/* A: the interactive viewer — all drawing and clicking happens here. */}
       <div ref={osdContainerRef} className="absolute inset-0" style={{ zIndex: 0 }} />
 
@@ -931,12 +1165,21 @@ export default function TwoDCanvas({
       {/* Annotations — above both images, so a clip-path on B never cuts them. */}
       <div ref={overlayRef} className="absolute inset-0 pointer-events-none" style={{ zIndex: 20 }} />
 
-      {/* Rect drag preview */}
-      {dragRect && (
-        <div
-          className="absolute pointer-events-none border-2 border-blue-500 bg-blue-500/20"
-          style={{ left: dragRect.x, top: dragRect.y, width: dragRect.w, height: dragRect.h, zIndex: 30 }}
-        />
+      {/* Rect drag preview（画像の軸に沿った矩形を、表示の回転に合わせて描く） */}
+      {dragRect && viewerRef.current && (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible" style={{ zIndex: 30 }}>
+          <polygon
+            points={(rectCorners({ x: dragRect.x, y: dragRect.y, width: dragRect.w, height: dragRect.h }) ?? [])
+              .map((p) => {
+                const px = toPixel(viewerRef.current!, p.x, p.y);
+                return px ? `${px.x},${px.y}` : '0,0';
+              })
+              .join(' ')}
+            fill="rgba(59,130,246,0.2)"
+            stroke="#3b82f6"
+            strokeWidth={2}
+          />
+        </svg>
       )}
 
       {/* Polygon in-progress preview */}
@@ -946,16 +1189,46 @@ export default function TwoDCanvas({
           style={{ zIndex: 30 }}
         >
           <polyline
-            points={polygonPreview.map(p => `${p.x},${p.y}`).join(' ')}
+            points={polygonPreview.map(p => {
+              const px = viewerRef.current ? toPixel(viewerRef.current, p.x, p.y) : null;
+              return px ? `${px.x},${px.y}` : '0,0';
+            }).join(' ')}
             fill="rgba(59,130,246,0.15)"
             stroke="#3b82f6"
             strokeWidth={2}
             strokeDasharray="4 2"
           />
-          {polygonPreview.map((p, i) => (
-            <circle key={i} cx={p.x} cy={p.y} r={4} fill="#3b82f6" stroke="white" strokeWidth={1.5} />
-          ))}
+          {polygonPreview.map((p, i) => {
+            const px = viewerRef.current ? toPixel(viewerRef.current, p.x, p.y) : null;
+            return px ? <circle key={i} cx={px.x} cy={px.y} r={4} fill="#3b82f6" stroke="white" strokeWidth={1.5} /> : null;
+          })}
         </svg>
+      )}
+
+      {/* 領域の位置・形の編集 */}
+      {editingRegionId && editDraft && (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible" style={{ zIndex: 35 }}>
+          {renderEditLayer()}
+        </svg>
+      )}
+      {editingRegionId && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-[var(--card-bg)]/95 backdrop-blur-sm border border-amber-400 rounded-lg px-4 py-2 text-sm shadow">
+          <span className="text-[var(--text-secondary)]">
+            {!editDraft
+              ? 'この領域は表示中のキャンバスにありません'
+              : editDraft.kind === 'rect'
+              ? '枠をドラッグで移動・角をドラッグで大きさを変更'
+              : '形をドラッグで移動・頂点をドラッグで変形（ダブルクリックで削除・辺の中点で追加）'}
+          </span>
+          <button type="button" onClick={() => onRegionEditCancel?.()}
+            className="px-3 py-1 text-xs rounded-md border border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--secondary-bg)]">
+            キャンセル
+          </button>
+          <button type="button" onClick={saveEdit} disabled={!editDraftValid || editSaving}
+            className="px-3 py-1 text-xs rounded-md bg-amber-500 text-white hover:opacity-90 disabled:opacity-50">
+            {editSaving ? '保存中…' : '保存'}
+          </button>
+        </div>
       )}
 
       {/* Swipe divider. Dragging writes the clip-path and its own position
@@ -991,6 +1264,36 @@ export default function TwoDCanvas({
         </div>
       )}
 
+      {/* 表示の回転（連続的に変えられる。0° に戻すボタン付き） */}
+      <div
+        className="absolute bottom-4 left-4 z-40 flex items-center gap-2 bg-[var(--card-bg)]/90 backdrop-blur-sm border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs text-[var(--text-secondary)] shadow"
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+      >
+        <span title="画像の表示を回転（領域の座標は画像の座標で記録されます）">回転</span>
+        <input
+          type="range"
+          min={-180}
+          max={180}
+          step={0.5}
+          value={rotation}
+          onChange={(e) => setRotation(normalizeDegrees(Number(e.target.value)))}
+          onDoubleClick={() => setRotation(0)}
+          className="w-36 accent-[var(--primary)] cursor-pointer"
+          aria-label="表示の回転"
+        />
+        <span className="w-12 text-right font-mono tabular-nums text-[var(--text-primary)]">{rotation.toFixed(1)}°</span>
+        <button
+          type="button"
+          onClick={() => setRotation(0)}
+          disabled={rotation === 0}
+          className="px-1.5 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary-bg)] disabled:opacity-40"
+          title="回転を 0° に戻す"
+        >
+          0°
+        </button>
+      </div>
+
       {/* OSD's own buttons, re-parented here on init so they stay clickable
           above B. The layer itself lets pointer events through; the docks
           inside it are opaque to them, so drawing on A is unaffected. */}
@@ -1000,7 +1303,7 @@ export default function TwoDCanvas({
         style={{ zIndex: 50 }}
       />
 
-      {annotationMode !== 'none' && (
+      {annotationMode !== 'none' && !editingRegionId && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[var(--card-bg)]/90 backdrop-blur-sm border border-[var(--border)] rounded-lg px-4 py-2 text-sm text-[var(--text-secondary)]">
           {annotationMode === 'rect'
             ? 'Drag to select a region'

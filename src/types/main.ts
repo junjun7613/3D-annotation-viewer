@@ -136,6 +136,8 @@ export interface Region {
   id: string;
   creator: string;
   createdAt?: number;
+  /** 位置・形を最後に編集した日時（編集は作成者のみ） */
+  updatedAt?: number;
   target_manifest: string;
   target_canvas: string;
   selector: {
@@ -405,6 +407,12 @@ export interface InfoPanelContent {
 export interface RegionPanelContent {
   regionId: string;
   annotations: InfoPanelContent[];
+  /** 領域ノードの作成者（位置・形を編集できるのはこの人だけ） */
+  regionCreator?: string;
+  /** 領域ノードの作成日時 */
+  regionCreatedAt?: number;
+  /** 領域を作成したプロジェクト（作成者の表示名はこのプロジェクトのメンバー情報から引く） */
+  regionProjectId?: string;
   /** クリック位置に複数の領域が重なっていた場合の候補（regionId を含む。切り替え UI 用） */
   overlapping?: { regionId: string; label: string; count: number }[];
 }

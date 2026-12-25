@@ -29,10 +29,10 @@ import db from '@/lib/firebase/firebase';
 import { deleteDoc, doc, getDoc, getDocs, updateDoc, addDoc, collection } from 'firebase/firestore';
 import { createWikidataItem } from '@/lib/services/wikidata';
 import { objectMetadataService, objectAnnotationService } from '@/lib/services/objectMetadata';
-import { deleteRegionIfUnused } from '@/lib/services/regions';
+import { deleteRegionIfUnused, updateRegionSelector, canEditRegion } from '@/lib/services/regions';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-import type { MediaItem, WikidataItem, BibliographyItem, BibliographyProperty, AuthorityRelationType, AuthorityEntityType, MediaRelationType, ReferenceLevel, MediaRoleType, LocationItem, NewAnnotation, TagItem } from '@/types/main';
+import type { MediaItem, WikidataItem, BibliographyItem, BibliographyProperty, AuthorityRelationType, AuthorityEntityType, MediaRelationType, ReferenceLevel, MediaRoleType, LocationItem, NewAnnotation, TagItem, Region } from '@/types/main';
 import type { TagFormData } from '@/app/components/dialogs/TagDialog';
 
 // Custom hooks
@@ -126,6 +126,8 @@ const Home: NextPage = () => {
   } = useAnnotationList(manifestUrl, projectId, showAllProjects);
   // ビューア上で強調する領域と、カメラ移動の要求
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
+  /** 位置・形を編集中の領域（領域の作成者のみ） */
+  const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
   const [flyToRegion, setFlyToRegion] = useState<{ regionId: string; nonce: number } | null>(null);
   // 3D モデルを持つキャンバス（複数あれば切り替えられる）
   const [canvases, setCanvases] = useState<ModelCanvas[]>([]);
@@ -159,6 +161,36 @@ const Home: NextPage = () => {
   };
 
   // 重なっている領域の切り替え
+  // キャンバスを切り替えたら編集をやめる
+  useEffect(() => { setEditingRegionId(null); }, [currentCanvasIndex]);
+
+  // 別の領域を開いた・パネルを閉じたら編集をやめる
+  useEffect(() => {
+    if (editingRegionId && regionPanelContent?.regionId !== editingRegionId) setEditingRegionId(null);
+  }, [regionPanelContent?.regionId, editingRegionId]);
+
+  const saveRegionEdit = async (regionId: string, selector: Region['selector']) => {
+    if (!user) return;
+    let result: Awaited<ReturnType<typeof updateRegionSelector>>;
+    try {
+      result = await updateRegionSelector(regionId, user.uid, selector);
+    } catch (e) {
+      console.error('Failed to update region', e);
+      window.alert('保存に失敗しました（権限がないか、通信に失敗しました）。');
+      return;
+    }
+    if (result.ok) {
+      setEditingRegionId(null);
+    } else {
+      const msg: Record<string, string> = {
+        not_found: '領域が見つかりませんでした（削除された可能性があります）。',
+        forbidden: '領域の位置・形を編集できるのは、その領域の作成者だけです。',
+        type_mismatch: '領域の種類は変更できません。',
+      };
+      window.alert(msg[result.reason] ?? '保存に失敗しました。');
+    }
+  };
+
   const switchRegion = async (regionId: string) => {
     if (!regionPanelContent?.overlapping) return;
     const ids = regionPanelContent.overlapping.map((o) => o.regionId);
@@ -1926,6 +1958,9 @@ const Home: NextPage = () => {
               }}
               canvasIndex={currentCanvasIndex}
               onCanvasesLoaded={setCanvases}
+              editingRegionId={editingRegionId}
+              onRegionEditSave={saveRegionEdit}
+              onRegionEditCancel={() => setEditingRegionId(null)}
             />
             {/* キャンバス（モデル）切り替え */}
             {canvases.length > 1 && (
@@ -2066,6 +2101,17 @@ const Home: NextPage = () => {
                       a.relatedAnnotations ?? [],
                     ])
                   )}
+                  regionCreator={regionPanelContent.regionCreator}
+                  regionCreatedAt={regionPanelContent.regionCreatedAt}
+                  regionProjectId={regionPanelContent.regionProjectId}
+                  currentUid={user?.uid ?? null}
+                  canEditGeometry={canEditRegion({ creator: regionPanelContent.regionCreator }, user?.uid)}
+                  isEditingGeometry={editingRegionId === regionPanelContent.regionId}
+                  onEditGeometry={() => {
+                    setAnnotationMode(false);
+                    setActiveRegionId(regionPanelContent.regionId);
+                    setEditingRegionId(regionPanelContent.regionId);
+                  }}
                   canDelete={!!user}
                   onDeleteRegion={async () => {
                     if (!user || !regionPanelContent) return;

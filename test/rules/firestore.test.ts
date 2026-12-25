@@ -14,7 +14,7 @@
  *   - projects: メンバーのみ read、owner のみ update/delete
  *   - members:  owner のみ add/update、本人 or owner のみ delete
  *   - test:     editor+ のみ create / update（共同編集）、delete は作成者か owner、public プロジェクトは read 可
- *   - regions:  座標 immutable、creator か作成プロジェクトの owner のみ delete
+ *   - regions:  位置・形（selector）の更新は creator のみ（種類・他の項目は不変）、creator か作成プロジェクトの owner のみ delete
  *   - manifest_metadata: ログインユーザーは write 可
  */
 
@@ -202,9 +202,27 @@ async function main() {
         selector: { type: '3DSelector', value: [0, 0, 0] },
       })
     );
-    // 座標 immutable
-    await assertFails(updateDoc(doc(editorDb, 'regions/r1'), {
+    // 位置・形は作成者のみ編集できる
+    await assertSucceeds(updateDoc(doc(editorDb, 'regions/r1'), {
       selector: { type: '3DSelector', value: [1, 1, 1] },
+      updatedAt: 1,
+    }));
+    await assertFails(updateDoc(doc(strangerDb, 'regions/r1'), {
+      selector: { type: '3DSelector', value: [2, 2, 2] },
+    }));
+    await assertFails(updateDoc(doc(ownerDb, 'regions/r1'), {
+      selector: { type: '3DSelector', value: [2, 2, 2] },
+    }));
+    // 種類は変えられない
+    await assertFails(updateDoc(doc(editorDb, 'regions/r1'), {
+      selector: { type: 'PolygonSelector', area: [0, 0, 0, 1, 0, 0, 0, 1, 0] },
+    }));
+    // selector 以外（作成者・対象など）は作成者でも変えられない
+    await assertFails(updateDoc(doc(editorDb, 'regions/r1'), { creator: 'stranger-uid' }));
+    await assertFails(updateDoc(doc(editorDb, 'regions/r1'), { target_manifest: 'urn:other' }));
+    await assertFails(updateDoc(doc(editorDb, 'regions/r1'), {
+      selector: { type: '3DSelector', value: [3, 3, 3] },
+      researchProjectId: 'p1',
     }));
     // 削除は creator のみ
     await assertFails(deleteDoc(doc(strangerDb, 'regions/r1')));
