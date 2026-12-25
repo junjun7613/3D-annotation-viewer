@@ -143,18 +143,33 @@ export class UpstreamManifestError extends Error {
   }
 }
 
+/** 元のマニフェストをキャッシュする秒数（Next.js のデータキャッシュ。200 の応答だけが保存される） */
+const UPSTREAM_MANIFEST_REVALIDATE = 3600;
+
 /**
- * 元の IIIF マニフェストを JSON で取得する。配信元（NDL など）がまれに空の本文や
- * エラーを返すので、ステータスと本文を確かめ、短い間隔で数回やり直す。
+ * 元の IIIF マニフェストを JSON で取得する。
+ * 配信元（NDL など）は、多くのサイトが共有する Vercel の送信元 IP に対してときどき 429
+ * （や空の本文）を返す。取得結果は 1 時間キャッシュして配信元へのリクエストを減らし、
+ * 失敗したときはステータスと本文を確かめて数回やり直す（429 は Retry-After に従い最大 2 秒待つ）。
  */
 export async function fetchManifestJson(manifestUrl: string, attempts = 3): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
   let detail = '';
+  let waitMs = 0;
   for (let i = 0; i < attempts; i++) {
-    if (i > 0) await new Promise((r) => setTimeout(r, 300 * i));
+    if (i > 0) await new Promise((r) => setTimeout(r, Math.max(waitMs, 300 * i)));
+    waitMs = 0;
     try {
-      const res = await fetch(manifestUrl, { headers: { Accept: 'application/json, application/ld+json' } });
+      const res = await fetch(manifestUrl, {
+        headers: { Accept: 'application/json, application/ld+json' },
+        next: { revalidate: UPSTREAM_MANIFEST_REVALIDATE },
+      });
       const text = await res.text();
-      if (!res.ok) { detail = `HTTP ${res.status}`; continue; }
+      if (!res.ok) {
+        detail = `HTTP ${res.status}`;
+        const retryAfter = Number(res.headers.get('retry-after'));
+        if (res.status === 429 && Number.isFinite(retryAfter)) waitMs = Math.min(retryAfter * 1000, 2000);
+        continue;
+      }
       if (!text.trim()) { detail = 'empty body'; continue; }
       return JSON.parse(text);
     } catch (e) {
